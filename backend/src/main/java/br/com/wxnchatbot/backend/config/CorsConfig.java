@@ -5,6 +5,8 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
+import br.com.wxnchatbot.backend.autenticacao.SessaoPorCabecalhoConfig;
+
 /**
  * Libera o backend para ser chamado pelo frontend (React/Vite) durante o
  * desenvolvimento local e, futuramente, pela URL de producao do frontend.
@@ -28,7 +30,8 @@ public class CorsConfig implements WebMvcConfigurer {
         registry.addMapping("/api/**")
                 .allowedOrigins(allowedOrigins)
                 .allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
-                .allowedHeaders("Content-Type", "X-XSRF-TOKEN")
-                .allowCredentials(true);
+                .allowedHeaders("Content-Type", "X-XSRF-TOKEN", SessaoPorCabecalhoConfig.CABECALHO)
+                // Sem isto o navegador esconde do painel o cabeçalho com o identificador da sessão.
+                .exposedHeaders(SessaoPorCabecalhoConfig.CABECALHO);
     }
 }

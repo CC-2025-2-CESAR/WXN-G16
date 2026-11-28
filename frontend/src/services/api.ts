@@ -32,6 +32,45 @@ const MENSAGEM_TEMPO_ESGOTADO = 'O servidor demorou demais para responder.';
 let tokenCsrf: string | null = null;
 let buscaToken: Promise<string> | null = null;
 
+// A sessão do atendente vai no cabeçalho X-Auth-Token, não em cookie: o painel e a API ficam em sites diferentes, e o
+// Safari (inclusive no iPhone) não manda cookie de um para o outro. Fica no sessionStorage: sobrevive ao recarregar a
+// aba e some quando ela é fechada.
+const CABECALHO_SESSAO = 'X-Auth-Token';
+const CHAVE_SESSAO = 'wxn-sessao';
+let sessao: string | null = lerSessaoGuardada();
+
+function lerSessaoGuardada(): string | null {
+  try {
+    return sessionStorage.getItem(CHAVE_SESSAO);
+  } catch {
+    return null;
+  }
+}
+
+function guardarSessao(valor: string | null) {
+  sessao = valor;
+  try {
+    if (valor) sessionStorage.setItem(CHAVE_SESSAO, valor);
+    else sessionStorage.removeItem(CHAVE_SESSAO);
+  } catch {
+    // Sem armazenamento (navegação privada restrita): a sessão fica só na memória desta página.
+  }
+}
+
+function encerrarSessaoLocal() {
+  guardarSessao(null);
+  tokenCsrf = null;
+}
+
+/** O servidor manda o cabeçalho quando cria a sessão ou troca o identificador (no login), e vazio quando ela acaba. */
+function atualizarSessao(resposta: Response) {
+  const valor = resposta.headers.get(CABECALHO_SESSAO);
+  if (valor === null) return;
+  // O token CSRF é de uma sessão: se ela mudou, o guardado não serve mais.
+  if (valor !== sessao) tokenCsrf = null;
+  guardarSessao(valor || null);
+}
+
 export function mensagemDoErro(erro: unknown) {
   if (erro instanceof ErroApi) return erro.message;
   if (erro instanceof DOMException && erro.name === 'TimeoutError') return MENSAGEM_TEMPO_ESGOTADO;
@@ -48,8 +87,11 @@ async function detalheDoProblema(resposta: Response) {
 export async function obterTokenCsrf(): Promise<string> {
   if (tokenCsrf) return tokenCsrf;
   if (!buscaToken) {
-    buscaToken = fetch(`${API_URL}/api/auth/csrf`, { credentials: 'include' })
+    const headers = new Headers();
+    if (sessao) headers.set(CABECALHO_SESSAO, sessao);
+    buscaToken = fetch(`${API_URL}/api/auth/csrf`, { headers })
       .then(async (resposta) => {
+        atualizarSessao(resposta);
         if (!resposta.ok) throw new ErroApi(await detalheDoProblema(resposta), resposta.status);
         const dados: { token?: unknown } = await resposta.json();
         if (typeof dados.token !== 'string' || !dados.token) throw new ErroApi('Não foi possível iniciar a sessão segura.', 0);
@@ -64,16 +106,20 @@ export async function obterTokenCsrf(): Promise<string> {
 const METODOS_SEM_CSRF = ['GET', 'HEAD', 'OPTIONS'];
 
 /**
- * fetch com o cookie de sessão e, nos pedidos que mudam dados, o token CSRF. O token guardado pode ser de uma sessão que
- * não existe mais (o backend reiniciou ou a sessão venceu): num 403, pega um novo e tenta uma vez. É seguro repetir,
- * porque um 403 quer dizer que o servidor não executou o pedido.
+ * fetch com a sessão (cabeçalho X-Auth-Token) e, nos pedidos que mudam dados, o token CSRF. O token guardado pode ser de
+ * uma sessão que não existe mais (o backend reiniciou ou a sessão venceu): num 403, pega um novo e tenta uma vez. É
+ * seguro repetir, porque um 403 quer dizer que o servidor não executou o pedido.
  */
 export async function buscarComSessao(url: string, init: RequestInit = {}): Promise<Response> {
   const protegido = !METODOS_SEM_CSRF.includes((init.method ?? 'GET').toUpperCase());
   const enviar = async () => {
     const headers = new Headers(init.headers);
+    // Pegar o token pode abrir uma sessão nova, então a sessão entra no cabeçalho só depois.
     if (protegido) headers.set('X-XSRF-TOKEN', await obterTokenCsrf());
-    return fetch(url, { ...init, credentials: 'include', headers });
+    if (sessao) headers.set(CABECALHO_SESSAO, sessao);
+    const resposta = await fetch(url, { ...init, headers });
+    atualizarSessao(resposta);
+    return resposta;
   };
   const resposta = await enviar();
   if (resposta.status !== 403 || !protegido) return resposta;
@@ -90,8 +136,10 @@ async function requisitar(caminho: string, init?: RequestInit) {
   });
 
   if (!resposta.ok) {
-    if (resposta.status === 401 && caminho !== '/api/auth/me' && caminho !== '/api/auth/login') {
-      window.dispatchEvent(new Event('wxn:session-expired'));
+    // 401 fora do login = a sessão guardada não vale mais (venceu, saiu ou o backend reiniciou).
+    if (resposta.status === 401 && caminho !== '/api/auth/login') {
+      encerrarSessaoLocal();
+      if (caminho !== '/api/auth/me') window.dispatchEvent(new Event('wxn:session-expired'));
     }
     throw new ErroApi(await detalheDoProblema(resposta), resposta.status);
   }
@@ -100,6 +148,7 @@ async function requisitar(caminho: string, init?: RequestInit) {
 }
 
 export async function sessaoAtual(): Promise<Atendente> {
+  if (!sessao) throw new ErroApi('Faça login como atendente para continuar.', 401);
   const resposta = await requisitar('/api/auth/me');
   return resposta.json();
 }
@@ -115,8 +164,11 @@ export async function entrar(email: string, senha: string): Promise<Atendente> {
 }
 
 export async function sair(): Promise<void> {
-  await requisitar('/api/auth/logout', { method: 'POST' });
-  tokenCsrf = null;
+  try {
+    await requisitar('/api/auth/logout', { method: 'POST' });
+  } finally {
+    encerrarSessaoLocal();
+  }
 }
 
 export async function listarAtendimentosAtivos(atendenteId: string, signal?: AbortSignal): Promise<EmAtendimento[]> {
