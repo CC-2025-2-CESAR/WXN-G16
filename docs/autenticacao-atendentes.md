@@ -23,15 +23,17 @@ As três devem ser definidas juntas. Inicie o backend para criar a conta e depoi
 | Ver sessão | `GET /api/auth/me` | Dados públicos do atendente ou `401` |
 | Sair | `POST /api/auth/logout` | `204`, sessão invalidada |
 
-O frontend deve usar `credentials: 'include'` em todas as chamadas da API e enviar o token CSRF no cabeçalho `X-XSRF-TOKEN` em todo `POST`, `PUT`, `PATCH` ou `DELETE`. Obtenha um token antes de entrar e atualize-o após entrar ou sair. O cookie `JSESSIONID` é `HttpOnly`; o JavaScript não lê a sessão. O servidor troca o ID da sessão no login para evitar fixation.
+A sessão vai no cabeçalho `X-Auth-Token`, **não em cookie**. O servidor devolve esse cabeçalho quando cria a sessão (no `GET /api/auth/csrf`) e quando troca o identificador (no login, para evitar fixation), e devolve ele **vazio** no logout. O frontend guarda o valor mais recente e o repete em toda chamada da API; um `401` fora do login quer dizer que a sessão não vale mais (venceu, saiu ou o backend reiniciou) e o frontend a descarta. Além disso, todo `POST`, `PUT`, `PATCH` ou `DELETE` leva o token CSRF no cabeçalho `X-XSRF-TOKEN`: obtenha um antes de entrar e de novo depois de entrar ou sair.
+
+O painel guarda a sessão no `sessionStorage` da aba: recarregar a página mantém o login, fechar a aba o encerra. As sessões ficam na memória do backend e valem por 8 horas sem uso; reiniciar o backend (deploy, troca de variável) pede login de novo. O código está em `SessaoPorCabecalhoConfig` (backend) e `services/api.ts` (frontend).
 
 As rotas `/api/fila`, `/api/atendentes`, `/api/conversas`, `/api/atendimentos` e a API do simulador exigem login. Ao assumir, responder ou encerrar, o backend usa o ID da sessão e confere se a conversa pertence ao atendente; o navegador não escolhe outro ID. `/api/health`, login, CSRF, Actuator health e webhooks externos continuam acessíveis sem sessão. O modo local `?demo=1` do frontend usa dados fictícios no navegador e não é uma autenticação real.
 
-## Origem do frontend e cookies
+## Origem do frontend e por que não usamos cookie
 
-`CORS_ALLOWED_ORIGINS` deve conter apenas as origens exatas do frontend, separadas por vírgula (nunca `*`: o cookie vai junto com a requisição). No desenvolvimento, o padrão é `http://localhost:5173`.
+`CORS_ALLOWED_ORIGINS` deve conter apenas as origens exatas do frontend, separadas por vírgula (nunca `*`). No desenvolvimento, o padrão é `http://localhost:5173`. O CORS libera o cabeçalho `X-Auth-Token` nos dois sentidos (o navegador só deixa o JavaScript ler um cabeçalho da resposta se o servidor o expuser).
 
-Em produção o frontend (`azurestaticapps.net`) e o backend (`azurewebsites.net`) são **sites diferentes**. Por isso o perfil `prod` já vem com `SameSite=None`, `Secure` e `Partitioned`; não é preciso criar variável no Azure. Sem isso o navegador não envia o cookie e o login não funciona. Dá para trocar com `SESSION_COOKIE_SAME_SITE`, `SESSION_COOKIE_SECURE` e `SESSION_COOKIE_PARTITIONED`. Alguns navegadores bloqueiam cookie de terceiros mesmo assim (o Safari, inclusive no iPhone); se o login não funcionar neles, use Chrome, Edge ou Firefox. A solução definitiva é servir o frontend e a API no mesmo site.
+Em produção o frontend (`azurestaticapps.net`) e o backend (`azurewebsites.net`) são **sites diferentes**. Para o navegador, um cookie do backend usado pela página do frontend é um *cookie de terceiros*, e o Safari (inclusive no iPhone), o modo anônimo e vários bloqueadores não o enviam: o login dava `403`. Com a sessão no cabeçalho não há cookie de terceiros, e o login funciona em qualquer navegador. Um site de fora também não consegue usar a sessão, porque o navegador não põe esse cabeçalho sozinho num pedido (o que faria com um cookie).
 
 ## Antes do primeiro deploy
 
