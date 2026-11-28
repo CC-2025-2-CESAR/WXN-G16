@@ -98,7 +98,7 @@ export default function App() {
       setErro(status === 401
         ? 'E-mail ou senha incorretos.'
         : status === 403
-          ? 'O navegador não devolveu o cookie de sessão. Libere os cookies de terceiros para este site (ou desligue o bloqueador) e recarregue a página.'
+          ? 'Não foi possível abrir a sessão segura. Recarregue a página e tente de novo.'
           : mensagemDoErro(falha))
     } finally {
       setOcupado(false)

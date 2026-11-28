@@ -75,6 +75,9 @@ public class AutenticacaoConfig {
 				.csrf(csrf -> csrf.csrfTokenRepository(csrfTokens)
 						.ignoringRequestMatchers("/webhook/**", "/mock/wxn/**"))
 				.securityContext(contexto -> contexto.securityContextRepository(contextos))
+				// Não há página de login para onde voltar depois: sem isto, cada 401 abriria uma sessão à toa, e a
+				// resposta mandaria um identificador novo no cabeçalho.
+				.requestCache(cache -> cache.disable())
 				.authorizeHttpRequests(acesso -> acesso
 						.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
 						.requestMatchers("/api/auth/csrf", "/api/auth/login", "/api/health",

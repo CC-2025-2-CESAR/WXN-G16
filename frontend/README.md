@@ -60,8 +60,9 @@ Quando o servidor recusa uma operação, a tela mostra o campo `detail` da
 resposta de erro (RFC 9457) e recarrega a fila. Se a conversa aberta já saiu da
 fila (404 ou 409), o painel avisa e a fila é recarregada.
 
-- **Acesso da equipe**: o backend cria uma sessão protegida por cookie `HttpOnly`
-  e CSRF. Veja [como provisionar contas](../docs/autenticacao-atendentes.md).
+- **Acesso da equipe**: o backend cria uma sessão que vai no cabeçalho
+  `X-Auth-Token` (sem cookie, por isso funciona também no Safari e no iPhone) e
+  protege os pedidos com CSRF. Veja [como provisionar contas](../docs/autenticacao-atendentes.md).
 - **Em atendimento**: o menu lateral abre as conversas atribuídas ao funcionário
   autenticado. A lista é recuperada do servidor após recarregar. Ao selecionar
   um cliente, abre-se uma área de conversa no centro da tela, com histórico,
