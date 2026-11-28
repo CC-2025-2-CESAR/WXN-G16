@@ -1,6 +1,7 @@
 import type { Atendente, ConversaNaFila, DetalheConversaFila, EmAtendimento, MensagemResumo, NivelUrgencia, TipoRemetente } from '../types/fila';
 import type { HistoricoDetalhe, HistoricoItem } from '../types/historico';
-import type { RespostaChat, StatusConversa } from '../simulador/tipos';
+/** Situação de uma conversa da demonstração (igual à do backend). */
+type StatusConversa = 'COM_CHATBOT' | 'AGUARDANDO_ATENDENTE' | 'COM_ATENDENTE' | 'ENCERRADA';
 
 type Fala = [TipoRemetente, string];
 type Cenario = {
@@ -110,9 +111,6 @@ type EstadoDemo = {
   encerradas?: Record<string, HistoricoDetalhe>;
 };
 
-const mensagemGenerica = (texto: string) =>
-  /^(oi|ol[aá]|bom dia|boa tarde|boa noite)([,!.?\s]+(tudo bem|como vai)[!?.,\s]*)?[!?.,\s]*$/i.test(texto) ||
-  /^(quero|gostaria de|preciso)\s+(falar com|de)\s+(um[a]?\s+)?(atendente|humano|humana|pessoa)[!?.,\s]*$/i.test(texto);
 const CHAVE_DEMO = 'wxn-demo-conversas';
 function lerEstado(): EstadoDemo | null {
   try {
@@ -299,64 +297,8 @@ function detalheSimulada(conversa: ConversaDemoSimulada): DetalheConversaFila {
   };
 }
 
-/** Permite ao celular da prévia retomar as respostas escritas pelo atendente. */
-export function consultarDemoConversa(telefone: string) {
-  const conversa = [...simuladas.values()].find((item) => item.telefone === telefone);
-  if (!conversa) return null;
-  return {
-    conversaId: conversa.id,
-    status: conversa.status,
-    respostas: (respostas.get(conversa.id) ?? []).map((mensagem) => ({ ...mensagem })),
-  };
-}
-
 export function eConversaSimuladaDemo(conversaId: string) {
   return simuladas.has(conversaId);
-}
-
-/** Prévia local: respostas de exemplo, sem chamada à API ou consulta a dados da WXN. */
-export function enviarDemoParaLily(entrada: { telefone: string; nome: string; texto: string }): RespostaChat {
-  const telefone = entrada.telefone.replace(/\D/g, '');
-  const texto = entrada.texto.trim();
-  const agora = new Date().toISOString();
-  let conversa = [...simuladas.values()].find((item) => item.telefone === telefone);
-  if (!conversa) {
-    conversa = {
-      id: `demo-sim-${crypto.randomUUID()}`,
-      nome: entrada.nome.trim() || `Cliente ${telefone.slice(-4)}`,
-      telefone,
-      motivo: '',
-      abertoEm: agora,
-      urgencia: 'BAIXA',
-      status: 'COM_CHATBOT',
-      mensagens: [],
-    };
-    simuladas.set(conversa.id, conversa);
-  }
-
-  conversa.mensagens.push({ tipoRemetente: 'CLIENTE', conteudo: texto, enviadaEm: agora });
-  let resposta: string | null = null;
-  if (conversa.status === 'COM_CHATBOT') {
-    const pedidoHumano = /\b(atendente|humano|humana|pessoa|suporte)\b|falar\s+com\s+(algu[eé]m|uma pessoa)|abrir\s+(um\s+)?chamado/i.test(texto);
-    const urgente = /urgente|parou|caiu|fora do ar|bloquead|travou|n[aã]o funciona|empresa est[aá] parada/i.test(texto);
-    if (pedidoHumano || urgente) {
-      conversa.motivo = [...conversa.mensagens].reverse().find((mensagem) =>
-        mensagem.tipoRemetente === 'CLIENTE' && !mensagemGenerica(mensagem.conteudo),
-      )?.conteudo ?? 'Solicitou atendimento humano';
-      conversa.urgencia = urgente ? 'ALTA' : 'MEDIA';
-      conversa.status = 'AGUARDANDO_ATENDENTE';
-      aguardando.add(conversa.id);
-      resposta = '[Simulação local] Entendi. Coloquei sua conversa na fila para um atendente continuar com você.';
-    } else if (/\b(status|protocolo|demanda)\b/i.test(texto)) {
-      resposta = '[Simulação local] Não consultei dados reais. Para verificar um protocolo, informe mais detalhes ou peça um atendente.';
-    } else {
-      resposta = '[Simulação local] Recebi sua mensagem. Posso ajudar com uma dúvida ou chamar um atendente.';
-    }
-    conversa.mensagens.push({ tipoRemetente: 'CHATBOT', conteudo: resposta, enviadaEm: new Date().toISOString() });
-  }
-  salvarEstado();
-  avisarMudanca();
-  return { conversaId: conversa.id, resposta, status: conversa.status };
 }
 
 /** Como o backend: mais urgentes primeiro e, entre iguais, quem pediu antes. */

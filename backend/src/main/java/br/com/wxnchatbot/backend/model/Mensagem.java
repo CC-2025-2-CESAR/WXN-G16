@@ -2,6 +2,7 @@ package br.com.wxnchatbot.backend.model;
 
 import java.time.Instant;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 import jakarta.persistence.Column;
@@ -14,6 +15,8 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import jakarta.persistence.Transient;
+
+import br.com.wxnchatbot.backend.relatorio.Relatorio;
 
 @Entity
 @Table(name = "mensagem")
@@ -38,6 +41,11 @@ public class Mensagem {
 
 	@Column(name = "conteudo", nullable = false, columnDefinition = "text")
 	private String conteudo;
+
+	/** O relatório (painel, gráfico, planilha) que a Lily mandou junto com esta mensagem; null nas demais. */
+	@ManyToOne(fetch = FetchType.LAZY)
+	@JoinColumn(name = "relatorio_id")
+	private Relatorio relatorio;
 
 	@Column(name = "enviada_em", nullable = false)
 	private Instant enviadaEm = Instant.now();
@@ -74,5 +82,17 @@ public class Mensagem {
 
 	public Instant getEnviadaEm() {
 		return enviadaEm;
+	}
+
+	public Optional<Relatorio> getRelatorio() {
+		return Optional.ofNullable(relatorio);
+	}
+
+	/** Só mensagens da Lily levam relatório. */
+	public void anexarRelatorio(Relatorio relatorio) {
+		if (tipoRemetente != TipoRemetente.CHATBOT) {
+			throw new IllegalStateException("Só mensagens da Lily levam relatório");
+		}
+		this.relatorio = Objects.requireNonNull(relatorio, "relatório é obrigatório");
 	}
 }

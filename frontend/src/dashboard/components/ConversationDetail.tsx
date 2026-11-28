@@ -26,6 +26,7 @@ import {
   iniciais,
 } from "../formato";
 import { Icon } from "../icons";
+import { AnexosDaMensagem } from './AnexosDaMensagem';
 
 const kinds = {
   CLIENTE: "client",
@@ -263,6 +264,7 @@ export function ConversationDetail({
                     <div className="bubble-sender">Atendente</div>
                   )}
                   {m.conteudo}
+                  <AnexosDaMensagem anexos={m.anexos} />
                 </div>
                 <div className="message-meta">
                   {hora(m.enviadaEm)}

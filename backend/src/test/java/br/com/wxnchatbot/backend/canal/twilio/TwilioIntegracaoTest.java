@@ -159,9 +159,10 @@ class TwilioIntegracaoTest {
 		return transacao.execute(status -> em.find(Conversa.class, conversa).getMensagens().size());
 	}
 
+	/** Caso grave (o sistema caiu): a Lily encaminha na hora, sem oferecer ajuda antes. */
 	private UUID conversaEmAtendimento() throws Exception {
-		clienteEscreve("Quero falar com um atendente");
-		verify(twilio, timeout(10_000)).enviarTexto(eq(DE), contains("atendente"));
+		clienteEscreve("Quero falar com um atendente, o sistema caiu");
+		verify(twilio, timeout(10_000)).enviarTexto(eq(DE), contains("fila"));
 		UUID conversa = conversaDoCliente().getId();
 		assertEquals(StatusConversa.AGUARDANDO_ATENDENTE, conversaDoCliente().getStatus());
 		mvc.perform(post("/api/fila/{id}/assumir", conversa).with(csrf()).with(comoAtendente(atendenteId)).contentType(MediaType.APPLICATION_JSON)

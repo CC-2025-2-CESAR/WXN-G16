@@ -8,6 +8,7 @@ type Props = {
 }
 
 const CURRENT_YEAR = new Date().getFullYear()
+const RECURSOS = ['Fila por urgência', 'Painéis e planilhas no chat', 'Telegram e WhatsApp']
 
 function ArrowIcon() {
   return (
@@ -40,21 +41,19 @@ export function LoginScreen({ loading, error, onLogin }: Props) {
       <section className="wxn-login-story" aria-label="WXN Tecnologia">
         <div className="wxn-login-story-inner">
           <div className="wxn-login-brand">
-            <img src="/wxn-logo.png" alt="WXN Tecnologia" />
+            <img src="/marca/wxn-branca.png" alt="WXN Tecnologia" width="597" height="279" />
             <span>Central de atendimento</span>
           </div>
 
           <div className="wxn-login-story-copy">
-            <span className="wxn-login-kicker"><span /> Pessoas no centro de cada conversa</span>
-            <h1>O melhor atendimento começa <em>por aqui.</em></h1>
-            <p>Um espaço para acompanhar a fila, entender cada história e responder com a atenção que o cliente merece.</p>
+            <span className="wxn-login-kicker"><span /> A Lily e a equipe WXN</span>
+            <h1>Menos espera. <em>Mais solução.</em></h1>
+            <p>A Lily resolve dúvidas, mostra painéis e abre chamados no Telegram e no WhatsApp. Quando o cliente precisa de uma pessoa, a conversa chega aqui, na ordem certa.</p>
           </div>
 
-          <div className="wxn-login-story-footer">
-            <div className="wxn-login-story-line" />
-            <span>WXN Tecnologia</span>
-            <span>Feito para quem cuida de pessoas</span>
-          </div>
+          <ul className="wxn-login-recursos" aria-label="O que a central faz">
+            {RECURSOS.map((recurso) => <li key={recurso}>{recurso}</li>)}
+          </ul>
         </div>
         <div className="wxn-login-orbit wxn-login-orbit-one" aria-hidden="true" />
         <div className="wxn-login-orbit wxn-login-orbit-two" aria-hidden="true" />
@@ -63,17 +62,17 @@ export function LoginScreen({ loading, error, onLogin }: Props) {
       <section className="wxn-login-access" aria-labelledby="wxn-login-title">
         <div className="wxn-login-access-inner">
           <div className="wxn-login-access-top">
-            <span className="wxn-login-access-symbol" aria-hidden="true">W<span>.</span></span>
-            <span className="wxn-login-access-label">Workspace WXN</span>
+            <img className="wxn-login-access-logo" src="/marca/wxn-azul.png" alt="WXN Tecnologia" width="597" height="279" />
+            <span className="wxn-login-access-label">Central de atendimento</span>
           </div>
 
           <div className="wxn-login-heading">
             <span className="wxn-login-eyebrow">ACESSO DA EQUIPE</span>
-            <h2 id="wxn-login-title">Bem-vindo de volta</h2>
-            <p>Entre com seu e-mail e senha para continuar seu trabalho.</p>
+            <h2 id="wxn-login-title">Entrar na central</h2>
+            <p>Use o e-mail e a senha da sua conta de atendente.</p>
           </div>
           <form className="wxn-login-form" onSubmit={submit}>
-            <label htmlFor="wxn-login-email">E-mail corporativo</label>
+            <label htmlFor="wxn-login-email">E-mail</label>
             <input
               id="wxn-login-email"
               type="email"
@@ -103,11 +102,11 @@ export function LoginScreen({ loading, error, onLogin }: Props) {
             </div>
             {error && <div className="wxn-login-error" role="alert">{error}</div>}
             <button className="wxn-login-submit" type="submit" disabled={loading}>
-              <span>{loading ? 'Entrando…' : 'Entrar no workspace'}</span><ArrowIcon />
+              <span>{loading ? 'Entrando…' : 'Entrar na central'}</span><ArrowIcon />
             </button>
           </form>
-          <p className="wxn-login-help">Precisa de acesso? Fale com o responsável pela central na WXN.</p>
-          <div className="wxn-login-access-bottom"><span>Área da equipe WXN</span><span>© {CURRENT_YEAR} WXN Tecnologia</span></div>
+          <p className="wxn-login-help">Ainda não tem acesso? Peça ao responsável pela central da WXN para criar a sua conta.</p>
+          <div className="wxn-login-access-bottom"><span>Área restrita à equipe WXN</span><span>© {CURRENT_YEAR} WXN Tecnologia</span></div>
         </div>
       </section>
     </main>

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -235,6 +236,7 @@ class OrquestradorConversaServicoTest {
 		when(conversas.findById(conversa.getId())).thenReturn(Optional.of(conversa));
 		when(tickets.abrir(eq(conversa.getId()), any())).thenAnswer(chamada -> conversa.solicitarAtendente(chamada.getArgument(1)));
 		when(atendentes.existsByDisponivelTrue()).thenReturn(false);
+		primeiroPedidoDeAtendente(orquestrador, conversa);
 
 		ResultadoTurno resultado = orquestrador.processarTurno(conversa.getId(), "Quero falar com um atendente");
 
@@ -242,7 +244,7 @@ class OrquestradorConversaServicoTest {
 		assertEquals("No momento não há atendentes disponíveis. Seu pedido ficou registrado na fila e será atendido "
 						+ "assim que alguém estiver livre. Nosso horário de atendimento é de segunda a sexta, das 8h às 18h.",
 				resultado.resposta());
-		assertEquals(resultado.resposta(), conversa.getMensagens().get(1).getConteudo());
+		assertEquals(resultado.resposta(), conversa.getMensagens().get(3).getConteudo());
 		verify(tickets).abrir(conversa.getId(), "O cliente pediu para falar com um atendente");
 	}
 
@@ -253,6 +255,7 @@ class OrquestradorConversaServicoTest {
 		when(conversas.findById(conversa.getId())).thenReturn(Optional.of(conversa));
 		when(tickets.abrir(eq(conversa.getId()), any())).thenAnswer(chamada -> conversa.solicitarAtendente(chamada.getArgument(1)));
 		when(atendentes.existsByDisponivelTrue()).thenReturn(false);
+		primeiroPedidoDeAtendente(semHorario, conversa);
 
 		ResultadoTurno resultado = semHorario.processarTurno(conversa.getId(), "Quero falar com um atendente");
 
@@ -266,6 +269,7 @@ class OrquestradorConversaServicoTest {
 		when(conversas.findById(conversa.getId())).thenReturn(Optional.of(conversa));
 		when(tickets.abrir(eq(conversa.getId()), any())).thenAnswer(chamada -> conversa.solicitarAtendente(chamada.getArgument(1)));
 		when(atendentes.existsByDisponivelTrue()).thenReturn(true);
+		primeiroPedidoDeAtendente(orquestrador, conversa);
 
 		ResultadoTurno resultado = orquestrador.processarTurno(conversa.getId(), "Quero falar com um atendente");
 
@@ -286,20 +290,22 @@ class OrquestradorConversaServicoTest {
 	}
 
 	@Test
-	void pedidoDeAtendenteResponderEColocaAConversaNaFilaComTicket() {
+	void pedidoDeAtendenteRepetidoResponderEColocaAConversaNaFilaComTicket() {
 		Conversa conversa = conversaComChatbot();
 		when(conversas.findById(conversa.getId())).thenReturn(Optional.of(conversa));
 		when(tickets.abrir(eq(conversa.getId()), any())).thenAnswer(chamada -> conversa.solicitarAtendente(chamada.getArgument(1)));
+		primeiroPedidoDeAtendente(orquestrador, conversa);
+		verifyNoInteractions(tickets);
 
 		ResultadoTurno resultado = orquestrador.processarTurno(conversa.getId(), "Quero falar com um atendente");
 
 		assertEquals(StatusConversa.AGUARDANDO_ATENDENTE, resultado.status());
 		assertTrue(resultado.resposta().contains("atendente"));
-		assertEquals(2, conversa.getMensagens().size());
-		assertEquals(resultado.resposta(), conversa.getMensagens().get(1).getConteudo());
+		assertEquals(4, conversa.getMensagens().size());
+		assertEquals(resultado.resposta(), conversa.getMensagens().get(3).getConteudo());
 		verify(tickets).abrir(conversa.getId(), "O cliente pediu para falar com um atendente");
 		verifyNoInteractions(llm);
-		verify(conversas).save(conversa);
+		verify(conversas, times(2)).save(conversa);
 	}
 
 	@Test
@@ -340,9 +346,18 @@ class OrquestradorConversaServicoTest {
 		Conversa conversa = conversaComChatbot();
 		when(conversas.findById(conversa.getId())).thenReturn(Optional.of(conversa));
 		when(tickets.abrir(eq(conversa.getId()), any())).thenThrow(new IllegalStateException("banco fora"));
+		primeiroPedidoDeAtendente(orquestrador, conversa);
 
 		assertThrows(IllegalStateException.class,
 				() -> orquestrador.processarTurno(conversa.getId(), "Quero falar com um atendente"));
-		verify(conversas, never()).save(any());
+		// Só o primeiro turno (a oferta de ajuda) foi gravado; o que falhou ao abrir o ticket, não.
+		verify(conversas, times(1)).save(any());
+	}
+
+	/** O primeiro pedido de atendente, sem ter contado nada, ganha a oferta de ajuda da Lily; o segundo vai para a fila. */
+	private static void primeiroPedidoDeAtendente(OrquestradorConversaServico quem, Conversa conversa) {
+		ResultadoTurno oferta = quem.processarTurno(conversa.getId(), "Quero falar com um atendente");
+		assertEquals(StatusConversa.COM_CHATBOT, oferta.status());
+		assertTrue(oferta.resposta().contains("pedir de novo"));
 	}
 }

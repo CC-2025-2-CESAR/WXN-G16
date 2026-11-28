@@ -280,3 +280,45 @@
   .wxn-login-heading h2 { font-size: 1.85rem; }
   .wxn-login-access-bottom { font-size: .65rem; }
 }
+
+/* Logo oficial pequeno no lugar do antigo "W." e os recursos da central no rodapé da história. */
+.wxn-login-access-logo {
+  display: block;
+  width: auto;
+  height: 30px;
+}
+.wxn-login-access-top .wxn-login-access-label {
+  padding-left: 12px;
+  border-left: 1px solid #d6e2f2;
+}
+.wxn-login-recursos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wxn-login-recursos li {
+  padding: 7px 12px;
+  border: 1px solid #ffffff2b;
+  border-radius: 999px;
+  background: #ffffff12;
+  color: #d4e4f7;
+  font-size: .8rem;
+  backdrop-filter: blur(6px);
+}
+.wxn-login-story-copy {
+  animation: surgir .6s cubic-bezier(.2, .7, .2, 1) both;
+}
+.wxn-login-recursos li {
+  animation: surgir .5s cubic-bezier(.2, .7, .2, 1) both;
+}
+.wxn-login-recursos li:nth-child(2) { animation-delay: 80ms; }
+.wxn-login-recursos li:nth-child(3) { animation-delay: 160ms; }
+.wxn-login-access-inner {
+  animation: surgir .55s cubic-bezier(.2, .7, .2, 1) 120ms both;
+}
+@media (max-width: 760px) {
+  .wxn-login-recursos { display: none; }
+}

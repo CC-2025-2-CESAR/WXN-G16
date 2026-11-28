@@ -138,7 +138,7 @@ public class AtendimentoServico {
 	}
 
 	private static MensagemResumo resumir(Mensagem mensagem) {
-		return new MensagemResumo(mensagem.getTipoRemetente(), mensagem.getConteudo(), mensagem.getEnviadaEm());
+		return MensagemResumo.de(mensagem);
 	}
 
 	/** O que sobra de uma gravação para a entrega: a mensagem, a origem da conversa e quem recebe (fora da transação). */

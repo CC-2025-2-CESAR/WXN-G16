@@ -23,7 +23,7 @@ public sealed interface ResultadoConsultaDemanda {
 			return texto.toString();
 		}
 
-		private static String rotulo(StatusDemanda status) {
+		public static String rotulo(StatusDemanda status) {
 			return switch (status) {
 				case ABERTA -> "aberta";
 				case EM_ANDAMENTO -> "em andamento";

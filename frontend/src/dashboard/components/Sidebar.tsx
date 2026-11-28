@@ -1,122 +1,84 @@
-import { StatusBadge } from "../../components/StatusBadge";
 import type { BackendStatus } from "../../hooks/useBackendHealth";
 import type { Atendente } from "../../types/fila";
-import type { Aba } from "./ConversationTable";
 import { iniciais } from "../formato";
 import { Icon } from "../icons";
+import type { Pagina } from "./AbasDaFila";
+import { MenuDoWorkspace } from "./MenuDoWorkspace";
 
 type Props = {
-  count: number | undefined;
-  activeCount: number;
-  activePage: Aba | 'historico';
+  aguardando: number | undefined;
+  emAtendimento: number;
+  pagina: Pagina;
   atendente: Atendente;
   backend: BackendStatus;
   demo: boolean;
-  onHome: () => void;
-  onAtendimento: () => void;
-  onHistorico: () => void;
+  onIr: (pagina: Pagina) => void;
+  onAtalhos: () => void;
   onSettings: () => void;
   onLogout: () => void;
 };
+
+/** O menu lateral, enxuto: a marca, o menu da central, a fila (que reúne aguardando, em atendimento e histórico) e a conta. */
 export function Sidebar({
-  count,
-  activeCount,
-  activePage,
+  aguardando,
+  emAtendimento,
+  pagina,
   atendente,
   backend,
   demo,
-  onHome,
-  onAtendimento,
-  onHistorico,
+  onIr,
+  onAtalhos,
   onSettings,
   onLogout,
 }: Props) {
   return (
     <aside className="sidebar" aria-label="Navegação principal">
       <a
-        href="#"
+        href="#/"
         className="brand"
-        aria-label="WXN Tecnologia, início"
+        aria-label="WXN Tecnologia, voltar à fila"
         onClick={(e) => {
           e.preventDefault();
-          onHome();
+          onIr("fila");
         }}
       >
-        <span className="brand-lockup" aria-hidden="true">
-          <img className="brand-logo" src="/wxn-logo.png" alt="" width="140" height="64" />
-          <span className="brand-tagline">TECNOLOGIA</span>
-        </span>
+        <img className="brand-logo" src="/marca/wxn-branca.png" alt="WXN Tecnologia" width="597" height="279" />
       </a>
-      <div className="workspace">
-        <span className="workspace-icon">W</span>
-        <span>
-          Workspace WXN<small>Central de atendimento</small>
-        </span>
-        <span className="workspace-chevron">⌄</span>
-      </div>
-      <div className="nav-label">PRINCIPAL</div>
-      <nav>
+      <MenuDoWorkspace
+        pagina={pagina}
+        aguardando={aguardando}
+        emAtendimento={emAtendimento}
+        backend={backend}
+        demo={demo}
+        onIr={onIr}
+        onAtalhos={onAtalhos}
+        onConta={onSettings}
+        onSair={onLogout}
+      />
+      <nav className="sidebar-nav">
         <button
           title="Fila de conversas"
-          className={`nav-item ${activePage === "fila" ? "active" : ""}`}
-          aria-current={activePage === "fila" ? "page" : undefined}
-          onClick={onHome}
+          className="nav-item active"
+          aria-current="page"
+          onClick={() => onIr("fila")}
         >
           <Icon name="inbox" />
           <span>Fila de conversas</span>
-          <b>{count ?? "—"}</b>
-        </button>
-        <button
-          title="Simulador de WhatsApp"
-          className="nav-item"
-          onClick={() => {
-            window.location.hash = "#/simulador";
-          }}
-        >
-          <Icon name="messages" />
-          <span>Simulador de chat</span>
-        </button>
-        <button
-          title="Suas conversas em atendimento"
-          className={`nav-item ${activePage === "atendimento" ? "active" : ""}`}
-          aria-current={activePage === "atendimento" ? "page" : undefined}
-          onClick={onAtendimento}
-        >
-          <Icon name="users" />
-          <span>Em atendimento</span>
-          <b>{activeCount}</b>
-        </button>
-        <button
-          title="Histórico de conversas"
-          className={`nav-item ${activePage === 'historico' ? 'active' : ''}`}
-          aria-current={activePage === 'historico' ? 'page' : undefined}
-          onClick={onHistorico}
-        >
-          <Icon name="history" />
-          <span>Histórico</span>
-        </button>
-        <button title="Configurações" className="nav-item" onClick={onSettings}>
-          <Icon name="settings" />
-          <span>Configurações</span>
+          <b>{aguardando ?? "—"}</b>
         </button>
       </nav>
       <div className="sidebar-bottom">
-        <div className="assistant-card">
-          <span className="assistant-spark">
-            <Icon name="sparkles" />
-          </span>
-          <strong>Lily está por aqui</strong>
-          <p>Sua assistente virtual cuida das primeiras respostas.</p>
-        </div>
-        {!demo && (
-          <div className="environment">
-            <StatusBadge status={backend} />
+        <div className="lily-status">
+          <span className="lily-pulso" aria-hidden="true" />
+          <div>
+            <strong>Lily atendendo</strong>
+            <small>Telegram e WhatsApp, 24 horas</small>
           </div>
-        )}
+        </div>
         <button
           className="sidebar-profile"
           onClick={onSettings}
-          aria-label={`Configurações de ${atendente.nome}`}
+          aria-label={`Conta de ${atendente.nome}`}
         >
           <span className="avatar profile-avatar">
             {iniciais(atendente.nome)}
@@ -128,9 +90,6 @@ export function Sidebar({
             </small>
           </span>
           <Icon name="chevron-right" />
-        </button>
-        <button className="sidebar-signout" onClick={onLogout}>
-          <Icon name="sign-out" /> Sair do workspace
         </button>
       </div>
     </aside>
