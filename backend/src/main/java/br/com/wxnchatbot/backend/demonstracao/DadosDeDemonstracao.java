@@ -23,6 +23,7 @@ import br.com.wxnchatbot.backend.model.OrigemConversa;
 import br.com.wxnchatbot.backend.model.Remetente;
 import br.com.wxnchatbot.backend.model.StatusConversa;
 import br.com.wxnchatbot.backend.service.FilaConversasServico;
+import br.com.wxnchatbot.backend.service.TicketServico;
 import jakarta.persistence.EntityManager;
 
 @Component
@@ -57,7 +58,7 @@ public class DadosDeDemonstracao implements CommandLineRunner {
 							doCliente("Pode sim."))),
 			new Cenario("Roberto Carvalho", "81 99999-0103", 64,
 					"Emissão de nota fiscal trava na etapa de assinatura desde ontem",
-					List.of(doCliente("A emissão de nota fiscal trava na assinatura desde ontem."),
+					List.of(doCliente("Não consigo emitir nota fiscal: trava na assinatura desde ontem."),
 							daLily("Sinto muito por isso. Aparece alguma mensagem de erro na tela?"),
 							doCliente("Aparece \"tempo esgotado\" e a nota fica parada. Já tentei umas dez vezes."),
 							daLily("Obrigada pelos detalhes. Como isso está parando a emissão das suas notas, vou chamar um atendente agora."))),
@@ -76,7 +77,7 @@ public class DadosDeDemonstracao implements CommandLineRunner {
 					"Diz já ter enviado a planilha da demanda WXN-2026-0003, que consta como aguardando retorno",
 					List.of(doCliente("Qual é o status da demanda WXN-2026-0003?"),
 							daLily("A demanda WXN-2026-0003, de cadastro de novos centros de custo, está aguardando retorno: falta o envio da planilha de centros de custo."),
-							doCliente("Mas eu já mandei a planilha por e-mail na segunda-feira!"),
+							doCliente("Mas eu já mandei a planilha por e-mail na segunda-feira e ainda não resolveram!"),
 							daLily("Entendo a confusão. Não consigo confirmar o recebimento do e-mail por aqui, então vou chamar um atendente para verificar com você."))),
 			new Cenario("Luís Henrique Duarte", "81 99999-0107", 4,
 					"Quer cancelar um chamado aberto por engano",
@@ -99,10 +100,13 @@ public class DadosDeDemonstracao implements CommandLineRunner {
 
 	private final EntityManager em;
 	private final FilaConversasServico fila;
+	// Abre os tickets como o fluxo de verdade: a urgência e o resumo saem das mensagens do cliente.
+	private final TicketServico tickets;
 
-	public DadosDeDemonstracao(EntityManager em, FilaConversasServico fila) {
+	public DadosDeDemonstracao(EntityManager em, FilaConversasServico fila, TicketServico tickets) {
 		this.em = em;
 		this.fila = fila;
+		this.tickets = tickets;
 	}
 
 	@Override
@@ -122,7 +126,7 @@ public class DadosDeDemonstracao implements CommandLineRunner {
 		for (Cenario cenario : NA_FILA) {
 			Conversa conversa = iniciar(empresa, lily, cenario);
 			int mensagensAntes = conversa.getMensagens().size();
-			fila.solicitarAtendente(conversa.getId(), cenario.motivo());
+			tickets.abrir(conversa.getId(), cenario.motivo());
 			ajustarHorarios(conversa, mensagensAntes, agora.minus(cenario.minutosAtras(), ChronoUnit.MINUTES));
 		}
 		for (Cenario cenario : COM_CHATBOT) {
@@ -133,7 +137,7 @@ public class DadosDeDemonstracao implements CommandLineRunner {
 
 		Conversa encerrada = iniciar(empresa, lily, ENCERRADA);
 		int mensagensAntes = encerrada.getMensagens().size();
-		fila.solicitarAtendente(encerrada.getId(), ENCERRADA.motivo());
+		tickets.abrir(encerrada.getId(), ENCERRADA.motivo());
 		fila.atribuirAtendente(encerrada.getId(), ana.getId());
 		encerrada.adicionarMensagem(ana, "Oi, Renata, aqui é a Ana, da WXN. Vi o problema da segunda via e já ajustei o vencimento no cadastro.");
 		encerrada.adicionarMensagem(encerrada.getCliente(), "Consegui gerar agora, muito obrigada!");

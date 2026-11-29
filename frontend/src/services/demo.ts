@@ -10,6 +10,8 @@ type Cenario = {
   telefone: string;
   minutosAtras: number;
   motivo: string;
+  /** A mesma urgência que o backend calcula com as falas do cliente. */
+  urgencia: NivelUrgencia;
   falas: Fala[];
 };
 
@@ -18,6 +20,7 @@ const cenarios: Cenario[] = [
   {
     id: 'demo-0101', nome: 'Marcos Albuquerque', telefone: '81 99999-0101', minutosAtras: 118,
     motivo: 'Relatório de vendas com valores divergentes, urgente para a reunião de hoje',
+    urgencia: 'ALTA',
     falas: [
       ['CLIENTE', 'Boa tarde. O relatório de vendas do ERP está com valores diferentes do fechamento do mês.'],
       ['CHATBOT', 'Boa tarde! Sinto muito pelo transtorno. Você já tem algum protocolo aberto para isso?'],
@@ -29,6 +32,7 @@ const cenarios: Cenario[] = [
   {
     id: 'demo-0102', nome: 'Juliana Teixeira', telefone: '81 99999-0102', minutosAtras: 86,
     motivo: 'Quer saber o andamento da integração de notas fiscais e não tem o protocolo',
+    urgencia: 'BAIXA',
     falas: [
       ['CLIENTE', 'Oi, queria saber como está a integração de emissão de notas fiscais.'],
       ['CHATBOT', 'Claro! Qual é o protocolo da demanda?'],
@@ -40,8 +44,9 @@ const cenarios: Cenario[] = [
   {
     id: 'demo-0103', nome: 'Roberto Carvalho', telefone: '81 99999-0103', minutosAtras: 64,
     motivo: 'Emissão de nota fiscal trava na etapa de assinatura desde ontem',
+    urgencia: 'ALTA',
     falas: [
-      ['CLIENTE', 'A emissão de nota fiscal trava na assinatura desde ontem.'],
+      ['CLIENTE', 'Não consigo emitir nota fiscal: trava na assinatura desde ontem.'],
       ['CHATBOT', 'Sinto muito por isso. Aparece alguma mensagem de erro na tela?'],
       ['CLIENTE', 'Aparece "tempo esgotado" e a nota fica parada. Já tentei umas dez vezes.'],
       ['CHATBOT', 'Obrigada pelos detalhes. Como isso está parando a emissão das suas notas, vou chamar um atendente agora.'],
@@ -50,6 +55,7 @@ const cenarios: Cenario[] = [
   {
     id: 'demo-0104', nome: 'Fernanda Lima', telefone: '81 99999-0104', minutosAtras: 41,
     motivo: 'Quer tratar da renovação do contrato com uma pessoa',
+    urgencia: 'BAIXA',
     falas: [
       ['CLIENTE', 'Quero falar sobre a renovação do meu contrato.'],
       ['CHATBOT', 'Eu consigo ajudar com o status de demandas e a abertura de chamados. Para renovação de contrato, o melhor é falar com um atendente. Posso encaminhar?'],
@@ -59,6 +65,7 @@ const cenarios: Cenario[] = [
   {
     id: 'demo-0105', nome: 'Diego Barros', telefone: '81 99999-0105', minutosAtras: 27,
     motivo: 'Módulo financeiro bloqueado depois da troca de senha',
+    urgencia: 'MEDIA',
     falas: [
       ['CLIENTE', 'Troquei a senha hoje e agora o módulo financeiro não abre.'],
       ['CHATBOT', 'Entendi. Os outros módulos abrem normalmente para você?'],
@@ -69,16 +76,18 @@ const cenarios: Cenario[] = [
   {
     id: 'demo-0106', nome: 'Patrícia Santana', telefone: '81 99999-0106', minutosAtras: 13,
     motivo: 'Diz já ter enviado a planilha da demanda WXN-2026-0003, que consta como aguardando retorno',
+    urgencia: 'MEDIA',
     falas: [
       ['CLIENTE', 'Qual é o status da demanda WXN-2026-0003?'],
       ['CHATBOT', 'A demanda WXN-2026-0003, de cadastro de novos centros de custo, está aguardando retorno: falta o envio da planilha de centros de custo.'],
-      ['CLIENTE', 'Mas eu já mandei a planilha por e-mail na segunda-feira!'],
+      ['CLIENTE', 'Mas eu já mandei a planilha por e-mail na segunda-feira e ainda não resolveram!'],
       ['CHATBOT', 'Entendo a confusão. Não consigo confirmar o recebimento do e-mail por aqui, então vou chamar um atendente para verificar com você.'],
     ],
   },
   {
     id: 'demo-0107', nome: 'Luís Henrique Duarte', telefone: '81 99999-0107', minutosAtras: 4,
     motivo: 'Quer cancelar um chamado aberto por engano',
+    urgencia: 'BAIXA',
     falas: [
       ['CLIENTE', 'Abri um chamado por engano agora há pouco e preciso cancelar.'],
       ['CHATBOT', 'Eu não consigo cancelar chamados por aqui. Posso encaminhar você para um atendente?'],
@@ -269,13 +278,8 @@ const abertoEm = (cenario: Cenario) => new Date(criadoEm - cenario.minutosAtras 
 
 const ORDEM_DA_URGENCIA: Record<NivelUrgencia, number> = { ALTA: 0, MEDIA: 1, BAIXA: 2 };
 
-// Só para a demonstração: o backend calcula a urgência de verdade ao abrir o ticket.
-const urgenciaDoCenario = (cenario: Cenario): NivelUrgencia =>
-  /trava|bloquead|parou|urgente/i.test(cenario.motivo)
-    ? 'ALTA'
-    : /cancelar|andamento|planilha/i.test(cenario.motivo)
-      ? 'BAIXA'
-      : 'MEDIA';
+// O backend calcula a urgência ao abrir o ticket; aqui ela já vem pronta em cada cenário.
+const urgenciaDoCenario = (cenario: Cenario): NivelUrgencia => cenario.urgencia;
 
 const paraFila = (conversa: ConversaDemoSimulada): ConversaNaFila => ({
   posicao: 0,
