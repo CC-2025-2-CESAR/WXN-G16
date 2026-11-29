@@ -39,7 +39,9 @@ Só o perfil `demo` cria dados (sem ele, nada é inserido). São todos fictício
 a "Empresa Demonstração", três atendentes (Ana Martins, Carla Nogueira, que
 está **indisponível** para mostrar a regra, e Paulo Mendes) e dez conversas,
 sendo sete na fila com horários de pedido diferentes, duas ainda com o chatbot
-e uma já encerrada.
+e uma já encerrada. Os tickets da fila são abertos pelo `TicketServico`, como
+no fluxo real, então a urgência sai das mensagens do cliente: dois casos de
+urgência alta, dois de média e três de baixa.
 
 A criação acontece uma vez: se a "Empresa Demonstração" já existe, o backend
 não cria nada de novo. Conversas assumidas ou encerradas não voltam para a
@@ -47,12 +49,20 @@ fila, então, para repetir a demonstração do zero, recrie o banco.
 
 ## O que a tela faz
 
-- Lista a fila (`GET /api/fila`) da mais urgente para a menos urgente (e por ordem de chegada entre iguais), ao abrir, no botão de
-  atualizar e a cada 15 segundos.
-- Abre uma conversa e mostra as mensagens trocadas com a Lily
-  (`GET /api/fila/{conversaId}`).
-- O atendente escolhe quem está atendendo (lista de `GET /api/atendentes`, a
-  escolha fica no `localStorage` do navegador) e assume a conversa
+A página é a **Fila de conversas**, com três abas: **Aguardando**, **Em atendimento** (as conversas do atendente) e
+**Histórico** (as encerradas). As teclas `1`, `2` e `3` trocam de aba, `/` vai para a busca e `?` mostra os atalhos.
+
+- **Indicadores no topo**, todos clicáveis: "Aguardando agora" (com quantos casos de cada urgência) leva à fila; "Maior
+  espera" abre a conversa que espera há mais tempo; "Espera média" ordena a fila por tempo de espera (e volta para a
+  ordem por urgência); "Em atendimento por você" leva às suas conversas.
+- **Menu da central** (o bloco "WXN Tecnologia · Central de atendimento" na lateral; no celular, o botão no topo): mostra
+  se o backend está no ar, leva às abas, aos atalhos e à conta, e tem o "Sair da central".
+- Lista a fila (`GET /api/fila`) da mais urgente para a menos urgente (e por ordem de chegada entre iguais), ao abrir, no
+  botão de atualizar e a cada 15 segundos. Os filtros **Todas**, **Alta**, **Média** e **Baixa** mostram quantos casos
+  há de cada urgência e filtram a lista; a busca procura por nome, telefone ou motivo.
+- Abre uma conversa e mostra as mensagens trocadas com a Lily (`GET /api/fila/{conversaId}`), com os **anexos** que ela
+  mandou: o gráfico, a planilha para baixar e o link do painel completo.
+- O atendente assume a conversa como ele mesmo: a sessão diz quem está logado
   (`POST /api/fila/{conversaId}/assumir`).
 - Encerra uma conversa assumida (`POST /api/conversas/{conversaId}/encerrar`).
 - No painel de uma conversa **em atendimento** há um campo para responder ao cliente. Enter envia, Shift+Enter quebra a
@@ -70,8 +80,8 @@ fila, então, para repetir a demonstração do zero, recrie o banco.
 - Quando o servidor recusa algo (conversa já assumida, atendente indisponível,
   conversa que sumiu), mostra o `detail` da resposta e recarrega a fila.
 - Mostra um **selo de origem** ao lado do cliente, na lista e no detalhe, para ninguém confundir um teste com um cliente
-  de verdade: **Demonstração** (contorno tracejado: dados fictícios do perfil `demo`), **Simulador** (teste escrito por
-  alguém do grupo no simulador de WhatsApp ou pela API de chat), **WhatsApp** e **Telegram** (clientes reais, cada um pelo
+  de verdade: **Demonstração** (contorno tracejado: dados fictícios do perfil `demo`), **Teste** (conversa criada por
+  alguém do grupo pela API de chat; no banco a origem é `SIMULADOR`), **WhatsApp** e **Telegram** (clientes reais, cada um pelo
   seu canal; o cliente do Telegram aparece como "Telegram #id", porque não tem telefone). A origem é gravada quando a
   conversa é aberta (`conversa.origem`) e não muda depois; as conversas que já existiam antes da coluna contam como
   demonstração.
@@ -80,14 +90,14 @@ As regras vêm do backend: a fila segue a urgência e, entre iguais, a ordem de 
 disponível assume e, se dois assumem a mesma conversa ao mesmo tempo, um
 consegue e o outro recebe `409`.
 
+## No celular e em telas menores
+
+Até 760 px de largura, a lateral vira uma barra no topo com o logo e o menu da central; os indicadores ficam em duas
+colunas e os quatro filtros de urgência dividem a largura. Entre 761 px e 1100 px, a lateral vira um trilho só com os
+ícones. Os movimentos (abas, menu, números dos indicadores) respeitam o "reduzir movimento" do sistema.
+
 ## Limitações conhecidas
 
-- O backend não tem listagem de conversas assumidas. A lista "em atendimento"
-  da tela só existe na memória da página: ao recarregar, as conversas saem da
-  tela, mas continuam com o atendente no banco.
-- A transferência para outro atendente não existe; fica para a próxima história. Também não há histórico de conversas
-  já encerradas na tela.
-- Não há autenticação: o atendente é só uma escolha na tela, e a API aceita
-  chamadas de qualquer cliente que a alcance.
+- A transferência para outro atendente não existe; fica para a próxima história.
 - A atualização é por consulta periódica (15 s na fila, 3 s no histórico da conversa em atendimento), sem tempo real.
 - O texto digitado no campo de resposta só existe na memória da página: trocar de conversa ou recarregar descarta o rascunho.

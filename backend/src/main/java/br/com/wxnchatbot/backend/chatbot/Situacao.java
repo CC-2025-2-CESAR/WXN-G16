@@ -2,7 +2,8 @@ package br.com.wxnchatbot.backend.chatbot;
 
 /**
  * Em que ponto da conversa a Lily está quando precisa falar. O código decide a situação e traz os fatos num rascunho;
- * o {@link Redator} só escolhe as palavras. A descrição vai no prompt da LLM.
+ * o {@link Redator} só escolhe as palavras. A descrição vai no prompt da LLM. Nas situações com {@code numerosExatos},
+ * todo número do rascunho tem de aparecer igual no texto final, e a LLM não pode acrescentar número nenhum.
  */
 public enum Situacao {
 
@@ -16,19 +17,37 @@ public enum Situacao {
 	PEDIDO_EXPIROU("Não há pedido de chamado esperando confirmação. Peça que o cliente conte de novo o que está acontecendo."),
 	DEMANDA_ENCONTRADA("Informe ao cliente o andamento da demanda que ele consultou."),
 	DEMANDA_NAO_ENCONTRADA("A demanda informada não existe. Diga que não encontrou e peça para conferir o número, ou ofereça chamar um atendente."),
+	LISTAR_DEMANDAS("O cliente quer saber de uma demanda, mas não informou o protocolo. A mensagem-base lista as demandas da empresa dele: mostre a lista inteira, uma por linha, e pergunte qual ele quer acompanhar.", true),
 	CONSULTA_INDISPONIVEL("O sistema da WXN não respondeu à consulta. Avise que não conseguiu consultar agora e sugira tentar de novo em instantes ou falar com um atendente."),
-	FORA_DE_ESCOPO("O assunto não é da WXN. Explique com gentileza que só ajuda com o status de demandas, a abertura de chamados e dúvidas sobre o atendimento, e ofereça chamar um atendente."),
+	PEDIR_ASSUNTO_DOS_DADOS("O cliente quer ver dados da empresa dele, mas não disse quais. Pergunte qual ele quer ver, citando as opções da mensagem-base."),
+	DADOS_ENCONTRADOS("A Lily buscou os dados da empresa do cliente e manda junto o que a mensagem-base cita (gráfico, planilha ou link do painel). Apresente os números da mensagem-base, de forma clara, e diga o que foi enviado.", true),
+	DADOS_SEM_SERVICO("A empresa do cliente não contratou o serviço que gera esse dado. Explique isso com gentileza e ofereça mostrar outro dado ou chamar a equipe comercial."),
+	DADOS_INDISPONIVEIS("O sistema da WXN não respondeu à busca dos dados. Avise que não conseguiu buscar agora e sugira tentar de novo em instantes."),
+	FORA_DE_ESCOPO("O assunto não é da WXN. Explique com gentileza o que a Lily faz (como na mensagem-base) e ofereça ajuda com isso."),
+	OFERECER_AJUDA_ANTES("O cliente pediu um atendente, mas ainda não contou o que precisa. Diga que a Lily resolve muita coisa na hora (como na mensagem-base), peça que conte o que aconteceu e avise que, se preferir mesmo falar com uma pessoa, é só pedir de novo."),
+	PEDIR_ESCLARECIMENTO("A Lily não entendeu bem o pedido. Peça com gentileza que o cliente explique de outro jeito, citando exemplos do que ela sabe fazer, como na mensagem-base."),
 	ENCAMINHANDO("O cliente pediu uma pessoa e a conversa já entrou na fila de atendimento. Avise que logo um atendente assume."),
 	ENCAMINHANDO_SEM_PROTOCOLO("O cliente não tem o protocolo, então não dá para localizar a demanda com segurança. Avise que vai chamar um atendente para buscar pelo cadastro dele."),
 	ENCAMINHANDO_POR_DUVIDA("A Lily não entendeu o pedido. Diga que não tem certeza de que consegue ajudar com isso e que vai chamar um atendente.");
 
 	private final String descricao;
+	private final boolean numerosExatos;
 
 	Situacao(String descricao) {
+		this(descricao, false);
+	}
+
+	Situacao(String descricao, boolean numerosExatos) {
 		this.descricao = descricao;
+		this.numerosExatos = numerosExatos;
 	}
 
 	public String descricao() {
 		return descricao;
+	}
+
+	/** Os números do rascunho são fatos (valores, quantidades, porcentagens): a LLM não pode mudar nem inventar. */
+	public boolean numerosExatos() {
+		return numerosExatos;
 	}
 }

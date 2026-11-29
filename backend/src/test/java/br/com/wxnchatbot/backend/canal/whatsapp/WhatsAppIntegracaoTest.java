@@ -142,8 +142,12 @@ class WhatsAppIntegracaoTest {
 	@Test
 	void pedidoDeAtendentePeloWhatsAppColocaAConversaNaFila() throws Exception {
 		entregar(entrega("wamid.INT3", "Quero falar com um atendente"));
+		// Na primeira vez a Lily oferece ajuda antes; quem insiste vai para a fila.
+		verify(whatsApp, timeout(10_000)).enviarTexto(eq(WA_ID), contains("pedir de novo"));
 
-		verify(whatsApp, timeout(10_000)).enviarTexto(eq(WA_ID), contains("atendente"));
+		entregar(entrega("wamid.INT3B", "Quero falar com um atendente"));
+
+		verify(whatsApp, timeout(10_000)).enviarTexto(eq(WA_ID), contains("fila"));
 		assertEquals(StatusConversa.AGUARDANDO_ATENDENTE, conversasDoCliente().get(0).getStatus());
 	}
 

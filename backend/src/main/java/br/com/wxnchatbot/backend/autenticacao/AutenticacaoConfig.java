@@ -82,6 +82,8 @@ public class AutenticacaoConfig {
 						.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
 						.requestMatchers("/api/auth/csrf", "/api/auth/login", "/api/health",
 								"/actuator/health/**", "/webhook/**", "/mock/wxn/**").permitAll()
+						// Links dos relatórios da Lily: quem recebe no Telegram ou no WhatsApp abre sem login (só leitura).
+						.requestMatchers(HttpMethod.GET, "/api/publico/**").permitAll()
 						.requestMatchers("/api/**").authenticated()
 						.anyRequest().permitAll())
 				.exceptionHandling(erros -> erros.authenticationEntryPoint((req, res, ex) -> {

@@ -12,4 +12,9 @@ public class WxnApiConfig {
 	public DemandaGateway demandaGateway(WxnApiProperties propriedades) {
 		return new DemandaGatewayHttp(propriedades);
 	}
+
+	@Bean
+	public PortalDoClienteGateway portalDoClienteGateway(WxnApiProperties propriedades) {
+		return new PortalDoClienteGatewayHttp(propriedades);
+	}
 }

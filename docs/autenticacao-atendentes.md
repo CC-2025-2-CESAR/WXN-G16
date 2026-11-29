@@ -27,7 +27,7 @@ A sessão vai no cabeçalho `X-Auth-Token`, **não em cookie**. O servidor devol
 
 O painel guarda a sessão no `sessionStorage` da aba: recarregar a página mantém o login, fechar a aba o encerra. As sessões ficam na memória do backend e valem por 8 horas sem uso; reiniciar o backend (deploy, troca de variável) pede login de novo. O código está em `SessaoPorCabecalhoConfig` (backend) e `services/api.ts` (frontend).
 
-As rotas `/api/fila`, `/api/atendentes`, `/api/conversas`, `/api/atendimentos` e a API do simulador exigem login. Ao assumir, responder ou encerrar, o backend usa o ID da sessão e confere se a conversa pertence ao atendente; o navegador não escolhe outro ID. `/api/health`, login, CSRF, Actuator health e webhooks externos continuam acessíveis sem sessão. O modo local `?demo=1` do frontend usa dados fictícios no navegador e não é uma autenticação real.
+As rotas `/api/fila`, `/api/atendentes`, `/api/conversas`, `/api/atendimentos`, `/api/historico` e a API de chat exigem login. Ao assumir, responder ou encerrar, o backend usa o ID da sessão e confere se a conversa pertence ao atendente; o navegador não escolhe outro ID. `/api/health`, login, CSRF, Actuator health, webhooks externos e os painéis públicos da Lily (`GET /api/publico/**`, protegidos pelo token aleatório do link) continuam acessíveis sem sessão. O modo local `?demo=1` do frontend usa dados fictícios no navegador e não é uma autenticação real.
 
 ## Origem do frontend e por que não usamos cookie
 
@@ -39,4 +39,4 @@ Em produção o frontend (`azurestaticapps.net`) e o backend (`azurewebsites.net
 
 Sem nenhuma conta provisionada, o backend sobe, mas **ninguém consegue entrar no painel**. Antes de levar esta versão para a produção, defina no App Service as três variáveis `ATENDENTE_PROVISIONAR_*` (veja acima). Para continuar vendo as conversas que já estavam em atendimento, use o e-mail do atendente que as assumiu.
 
-O envio da resposta ao cliente depende do canal. Atualmente o Telegram pode receber a mensagem; WhatsApp e simulador ainda podem apenas registrá-la no histórico, com `entregue: false` e um aviso retornado pela API. Veja `docs/ui-fila-atendimento.md`.
+O envio da resposta ao cliente depende do canal. O Telegram e o WhatsApp do Twilio recebem a mensagem; o WhatsApp da Meta e as conversas de teste (criadas pela API de chat) só a registram no histórico, com `entregue: false` e um aviso retornado pela API. Veja `docs/ui-fila-atendimento.md`.

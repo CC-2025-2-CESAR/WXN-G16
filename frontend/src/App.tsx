@@ -1,18 +1,41 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import DashboardApp from './dashboard/App'
-import SimuladorApp from './simulador/SimuladorApp'
 import { LoginScreen } from './auth/LoginScreen'
 import { LoginLoadingScreen } from './auth/LoginLoadingScreen'
 import { emailDaContaDeTeste } from './auth/demoAccess'
 import { DEMO_ATIVO, ErroApi, entrar, listarAtendentes, mensagemDoErro, sair, sessaoAtual } from './services/api'
 import type { Atendente } from './types/fila'
+import RelatorioPublico from './relatorio/RelatorioPublico'
 import './dashboard/styles.css'
+import './dashboard/painel.css'
 
 const CHAVE_DEMO = 'wxn-demo-atendente'
-const rotaAtual = () => (window.location.hash.startsWith('#/simulador') ? 'simulador' : 'fila')
 
+/** O token do link público de um relatório (#/r/<token>), ou null se o endereço é o da central. */
+function tokenDoRelatorio(): string | null {
+  if (!window.location.hash.startsWith('#/r/')) return null
+  try {
+    return decodeURIComponent(window.location.hash.slice(4)) || null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * O link do painel que a Lily manda no chat (#/r/<token>) abre direto, sem login; qualquer outro endereço é a central
+ * de atendimento, que pede login.
+ */
 export default function App() {
-  const [rota, setRota] = useState(rotaAtual)
+  const [token, setToken] = useState(tokenDoRelatorio)
+  useEffect(() => {
+    const aoMudar = () => setToken(tokenDoRelatorio())
+    window.addEventListener('hashchange', aoMudar)
+    return () => window.removeEventListener('hashchange', aoMudar)
+  }, [])
+  return token ? <RelatorioPublico key={token} token={token} /> : <Central />
+}
+
+function Central() {
   const [atendente, setAtendente] = useState<Atendente | null>(null)
   const [demoAtendentes, setDemoAtendentes] = useState<Atendente[]>([])
   const [iniciando, setIniciando] = useState(true)
@@ -37,18 +60,11 @@ export default function App() {
   }, [])
   const iniciarEntrada = (perfil: Atendente) => {
     window.history.replaceState(window.history.state, '', '#/')
-    setRota('fila')
     painelPronto.current = false
     tempoMinimo.current = false
     setEmTransicao(true)
     setAtendente(perfil)
   }
-
-  useEffect(() => {
-    const aoMudar = () => setRota(rotaAtual())
-    window.addEventListener('hashchange', aoMudar)
-    return () => window.removeEventListener('hashchange', aoMudar)
-  }, [])
 
   useEffect(() => {
     let ativo = true
@@ -150,10 +166,9 @@ export default function App() {
   return (
     <>
       {erro && <div className="session-error" role="alert">{erro}</div>}
-      <div hidden={rota !== 'fila' || emTransicao}>
+      <div hidden={emTransicao}>
         <DashboardApp atendente={atendente} onLogout={sairDoPainel} onReady={painelCarregado} />
       </div>
-      {rota === 'simulador' && !emTransicao && <SimuladorApp />}
       {emTransicao && <LoginLoadingScreen />}
     </>
   )

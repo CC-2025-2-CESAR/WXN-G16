@@ -1,6 +1,8 @@
 package br.com.wxnchatbot.backend.integracao.wxn.mock;
 
 import java.time.Instant;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -43,6 +45,14 @@ public class MockWxnDados {
 
 	public Optional<Demanda> buscar(UUID empresaId, String protocolo) {
 		return Optional.ofNullable(demandasPorEmpresa.getOrDefault(empresaId, Map.of()).get(protocolo));
+	}
+
+	/** As demandas da empresa, da atualizada há menos tempo para a mais antiga (sem a demanda interna de lentidão). */
+	public List<Demanda> listar(UUID empresaId) {
+		return demandasPorEmpresa.getOrDefault(empresaId, Map.of()).values().stream()
+				.filter(d -> !MockWxnController.PROTOCOLO_LENTO.equals(d.protocolo()))
+				.sorted(Comparator.comparing(Demanda::atualizadaEm).reversed())
+				.toList();
 	}
 
 	public Chamado abrir(UUID empresaId, NovoChamado novo, String chaveIdempotencia) {

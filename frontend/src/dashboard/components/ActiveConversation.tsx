@@ -6,6 +6,7 @@ import type { EmAtendimento, MensagemResumo, TipoRemetente } from '../../types/f
 import { dataHora, dia, formatarTelefone, hora, iniciais } from '../formato';
 import { Icon } from '../icons';
 import './active-conversation.css';
+import { AnexosDaMensagem } from './AnexosDaMensagem';
 
 const LIMITE_MENSAGEM = 4000;
 
@@ -182,6 +183,7 @@ export function ActiveConversation({
                       {remetente === 'assistente' && <strong>Lily · Assistente virtual</strong>}
                       {remetente === 'atendente' && <strong>Você · Atendente</strong>}
                       <span>{mensagem.conteudo}</span>
+                      <AnexosDaMensagem anexos={mensagem.anexos} />
                     </div>
                     <small>{hora(mensagem.enviadaEm)}{remetente === 'cliente' ? ' · Cliente' : ''}</small>
                   </div>

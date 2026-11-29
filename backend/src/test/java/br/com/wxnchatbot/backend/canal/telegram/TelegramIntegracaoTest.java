@@ -150,8 +150,13 @@ class TelegramIntegracaoTest {
 	@Test
 	void pedidoDeAtendentePeloTelegramColocaAConversaNaFila() throws Exception {
 		entregar(atualizacao(PROXIMO_ID.incrementAndGet(), "Quero falar com um atendente"));
+		// Na primeira vez a Lily oferece ajuda antes; quem insiste vai para a fila.
+		verify(telegram, timeout(10_000)).enviarTexto(eq(CHAT), contains("pedir de novo"));
+		assertEquals(StatusConversa.COM_CHATBOT, conversasDoCliente().get(0).getStatus());
 
-		verify(telegram, timeout(10_000)).enviarTexto(eq(CHAT), contains("atendente"));
+		entregar(atualizacao(PROXIMO_ID.incrementAndGet(), "Quero falar com um atendente"));
+
+		verify(telegram, timeout(10_000)).enviarTexto(eq(CHAT), contains("fila"));
 		assertEquals(StatusConversa.AGUARDANDO_ATENDENTE, conversasDoCliente().get(0).getStatus());
 	}
 

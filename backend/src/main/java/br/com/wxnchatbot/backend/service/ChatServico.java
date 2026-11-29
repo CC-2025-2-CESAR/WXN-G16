@@ -87,7 +87,7 @@ public class ChatServico {
 		try {
 			UUID conversaId = transacao.execute(status -> localizarOuAbrirConversa(origem, telefone, nome));
 			ResultadoTurno resultado = orquestrador.processarTurno(conversaId, texto);
-			return new RespostaChat(conversaId, resultado.resposta(), resultado.status());
+			return new RespostaChat(conversaId, resultado.resposta(), resultado.status(), resultado.anexos());
 		} finally {
 			tranca.unlock();
 		}

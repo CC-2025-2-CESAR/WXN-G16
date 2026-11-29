@@ -35,6 +35,7 @@ public class RedatorComLlm implements Redator {
 	private static final Pattern DATA = Pattern.compile("\\b\\d{2}/\\d{2}/\\d{4}\\b");
 	private static final Pattern ENTRE_ASPAS = Pattern.compile("\"([^\"]+)\"");
 	private static final Pattern STATUS = Pattern.compile("Status: ([^.]+)\\.");
+	private static final Pattern NUMERO = Pattern.compile("\\d+(?:[.,]\\d+)*");
 
 	private final LlmClient llm;
 
@@ -46,7 +47,7 @@ public class RedatorComLlm implements Redator {
 	public String escrever(Situacao situacao, String rascunho, List<MensagemLlm> historico) {
 		try {
 			String texto = llm.responder(PromptDaLily.paraRedigir(situacao.descricao(), rascunho), recortar(historico)).strip();
-			if (fiel(rascunho, texto)) {
+			if (fiel(rascunho, texto) && (!situacao.numerosExatos() || mesmosNumeros(rascunho, texto))) {
 				return texto;
 			}
 			log.warn("A LLM mudou os fatos da mensagem ({}); usando o texto pronto.", situacao);
@@ -71,6 +72,25 @@ public class RedatorComLlm implements Redator {
 			return false;
 		}
 		return protocolosDe(rascunho).containsAll(protocolosDe(texto));
+	}
+
+	/**
+	 * Nos dados da empresa (vendas, faturas...), cada número do rascunho tem de aparecer igual no texto, e o texto não
+	 * pode trazer número que não está no rascunho: a LLM não pode arredondar "R$ 236.418,00" nem inventar uma média.
+	 */
+	static boolean mesmosNumeros(String rascunho, String texto) {
+		Set<String> doRascunho = numerosDe(rascunho);
+		Set<String> doTexto = numerosDe(texto);
+		return doTexto.containsAll(doRascunho) && doRascunho.containsAll(doTexto);
+	}
+
+	private static Set<String> numerosDe(String texto) {
+		Set<String> numeros = new HashSet<>();
+		Matcher encontrado = NUMERO.matcher(texto);
+		while (encontrado.find()) {
+			numeros.add(encontrado.group().replaceAll("[.,]$", ""));
+		}
+		return numeros;
 	}
 
 	/** O que tem de aparecer igual no texto final: protocolos, datas, status e tudo o que vem entre aspas. */

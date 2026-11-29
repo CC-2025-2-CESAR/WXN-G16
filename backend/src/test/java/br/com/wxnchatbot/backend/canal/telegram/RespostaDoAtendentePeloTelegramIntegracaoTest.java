@@ -150,10 +150,13 @@ class RespostaDoAtendentePeloTelegramIntegracaoTest {
 		assertEquals(quantas, mensagensNoBanco(conversa));
 	}
 
-	/** O cliente pede um atendente pelo Telegram, a Lily encaminha e o atendente assume. Devolve a conversa. */
+	/**
+	 * O cliente pede um atendente pelo Telegram num caso grave (o sistema caiu): a Lily encaminha na hora, sem oferecer
+	 * ajuda antes. Devolve a conversa.
+	 */
 	private UUID conversaNaFila() throws Exception {
-		clienteEscreve("Quero falar com um atendente");
-		verify(telegram, timeout(10_000)).enviarTexto(eq(CHAT), contains("atendente"));
+		clienteEscreve("Quero falar com um atendente, o sistema caiu");
+		verify(telegram, timeout(10_000)).enviarTexto(eq(CHAT), contains("fila"));
 		UUID conversa = conversaDoCliente();
 		assertEquals(StatusConversa.AGUARDANDO_ATENDENTE, statusNoBanco(conversa));
 		clearInvocations(telegram);

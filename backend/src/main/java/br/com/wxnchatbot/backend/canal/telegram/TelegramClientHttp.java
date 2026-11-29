@@ -6,8 +6,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.http.client.MultipartBodyBuilder;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
@@ -20,6 +22,7 @@ import tools.jackson.databind.json.JsonMapper;
 public class TelegramClientHttp implements TelegramClient {
 
 	static final int LIMITE_DO_TEXTO = 4096;
+	static final int LIMITE_DA_LEGENDA = 1024;
 	private static final int TAMANHO_MAXIMO_DO_ERRO = 300;
 	private static final Duration FOLGA_DO_POLLING = Duration.ofSeconds(10);
 
@@ -51,16 +54,70 @@ public class TelegramClientHttp implements TelegramClient {
 	}
 
 	private void enviarParte(long chatId, String parte) {
-		Map<String, Object> corpo = Map.of("chat_id", chatId, "text", parte);
+		enviarJson("sendMessage", Map.of("chat_id", chatId, "text", parte));
+	}
+
+	@Override
+	public void enviarTextoComBotao(long chatId, String texto, String rotuloDoBotao, String url) {
+		List<String> partes = dividir(texto);
+		for (int i = 0; i < partes.size() - 1; i++) {
+			enviarParte(chatId, partes.get(i));
+		}
+		// O botão vai na última parte, que é onde o cliente termina de ler.
+		Map<String, Object> botao = Map.of("text", rotuloDoBotao, "url", url);
+		enviarJson("sendMessage", Map.of("chat_id", chatId, "text", partes.isEmpty() ? rotuloDoBotao : partes.getLast(),
+				"reply_markup", Map.of("inline_keyboard", List.of(List.of(botao)))));
+	}
+
+	@Override
+	public void enviarFoto(long chatId, byte[] png, String legenda) {
+		enviarArquivo("sendPhoto", "photo", chatId, png, "grafico.png", MediaType.IMAGE_PNG, legenda);
+	}
+
+	@Override
+	public void enviarDocumento(long chatId, byte[] conteudo, String nomeDoArquivo, String tipo, String legenda) {
+		enviarArquivo("sendDocument", "document", chatId, conteudo, nomeDoArquivo, MediaType.parseMediaType(tipo), legenda);
+	}
+
+	private void enviarJson(String metodo, Map<String, Object> corpo) {
 		try {
 			cliente.post()
-					.uri(caminho("sendMessage"))
+					.uri(caminho(metodo))
 					.contentType(MediaType.APPLICATION_JSON)
 					.body(corpo)
 					.retrieve()
 					.toBodilessEntity();
 		} catch (RestClientResponseException e) {
 			throw new FalhaNoTelegramException("O Telegram recusou a mensagem (HTTP " + e.getStatusCode().value() + "): "
+					+ resumir(e.getResponseBodyAsString()), e.getStatusCode().value());
+		} catch (RestClientException e) {
+			throw falhaDeRede(e);
+		}
+	}
+
+	/** sendPhoto e sendDocument: o arquivo vai como multipart/form-data, junto com o chat e a legenda. */
+	private void enviarArquivo(String metodo, String campo, long chatId, byte[] conteudo, String nomeDoArquivo,
+			MediaType tipo, String legenda) {
+		MultipartBodyBuilder corpo = new MultipartBodyBuilder();
+		corpo.part("chat_id", String.valueOf(chatId));
+		if (legenda != null && !legenda.isBlank()) {
+			corpo.part("caption", legenda.length() > LIMITE_DA_LEGENDA ? legenda.substring(0, LIMITE_DA_LEGENDA) : legenda);
+		}
+		corpo.part(campo, new ByteArrayResource(conteudo) {
+			@Override
+			public String getFilename() {
+				return nomeDoArquivo;
+			}
+		}).contentType(tipo);
+		try {
+			cliente.post()
+					.uri(caminho(metodo))
+					.contentType(MediaType.MULTIPART_FORM_DATA)
+					.body(corpo.build())
+					.retrieve()
+					.toBodilessEntity();
+		} catch (RestClientResponseException e) {
+			throw new FalhaNoTelegramException("O Telegram recusou o arquivo (HTTP " + e.getStatusCode().value() + "): "
 					+ resumir(e.getResponseBodyAsString()), e.getStatusCode().value());
 		} catch (RestClientException e) {
 			throw falhaDeRede(e);

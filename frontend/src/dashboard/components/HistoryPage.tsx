@@ -6,12 +6,13 @@ import type { HistoricoDetalhe, HistoricoItem, PaginaHistorico } from '../../typ
 import { dia, duracao, formatarTelefone, hora, iniciais } from '../formato';
 import { Icon } from '../icons';
 import './history-page.css';
+import { AnexosDaMensagem } from './AnexosDaMensagem';
 
 type Periodo = 'hoje' | '7' | '30' | '90' | 'todos';
 const TAMANHO_PAGINA = 10;
 const ORIGENS: { valor: OrigemConversa; rotulo: string }[] = [
   { valor: 'WHATSAPP', rotulo: 'WhatsApp' },
-  { valor: 'SIMULADOR', rotulo: 'Simulador' },
+  { valor: 'SIMULADOR', rotulo: 'Teste' },
   { valor: 'TELEGRAM', rotulo: 'Telegram' },
 ];
 const fuso = 'America/Sao_Paulo';
@@ -109,7 +110,10 @@ function Detalhe({
                 <div key={`${id}-${mensagem.enviadaEm}-${indice}`}>
                   {mostrarDia && <div className="history-day"><span>{diaAtual}</span></div>}
                   <div className={`history-message history-message--${classe}`}>
-                    <div className="history-bubble"><strong>{autor}</strong><span>{mensagem.conteudo}</span></div>
+                    <div className="history-bubble">
+                      <strong>{autor}</strong><span>{mensagem.conteudo}</span>
+                      <AnexosDaMensagem anexos={mensagem.anexos} />
+                    </div>
                     <time dateTime={mensagem.enviadaEm}>{hora(mensagem.enviadaEm)}</time>
                   </div>
                 </div>

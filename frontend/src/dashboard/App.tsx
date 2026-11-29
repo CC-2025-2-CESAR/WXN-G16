@@ -10,30 +10,60 @@ import {
   encerrarConversa,
   mensagemDoErro,
 } from "../services/api";
-import type { Atendente, DetalheConversaFila } from "../types/fila";
+import type { Atendente, DetalheConversaFila, NivelUrgencia } from "../types/fila";
 import { Icon } from "./icons";
 import { esperaDesde, horaExata, iniciais, plural } from "./formato";
 import { Sidebar } from "./components/Sidebar";
 import { Metrics } from "./components/Metrics";
-import { ConversationTable, type Aba } from "./components/ConversationTable";
+import { ConversationTable } from "./components/ConversationTable";
 import { ConversationDetail } from "./components/ConversationDetail";
 import { Modal } from "./components/Modal";
-import { ActiveOverview } from "./components/ActiveOverview";
 import { ActiveConversation } from "./components/ActiveConversation";
 import { HistoryPage } from "./components/HistoryPage";
+import { AbasDaFila, type Pagina } from "./components/AbasDaFila";
 
-type ModalType = "settings" | "notifications" | "resolve" | null;
-type Pagina = Aba | "historico";
+type ModalType = "settings" | "notifications" | "resolve" | "atalhos" | null;
 
 type Props = { atendente: Atendente; onLogout: () => void; onReady?: () => void };
+
+const HASH_DA_PAGINA: Record<Pagina, string> = { fila: "#/", atendimento: "#/atendimento", historico: "#/historico" };
+const SUBTITULO: Record<Pagina, string> = {
+  fila: "Quem pediu um atendente, com os casos mais urgentes primeiro.",
+  atendimento: "As conversas que você assumiu, para continuar de onde parou.",
+  historico: "Tudo o que já foi atendido, fácil de encontrar.",
+};
+const ATALHOS: Array<[string, string]> = [
+  ["1", "Ir para Aguardando"],
+  ["2", "Ir para Em atendimento"],
+  ["3", "Ir para o Histórico"],
+  ["/", "Buscar na lista"],
+  ["Esc", "Fechar o painel ou o menu"],
+  ["Enter", "Enviar a resposta ao cliente"],
+  ["Shift + Enter", "Quebrar a linha da resposta"],
+  ["?", "Mostrar estes atalhos"],
+];
+
+const paginaDaRota = (): Pagina =>
+  window.location.hash.startsWith("#/historico")
+    ? "historico"
+    : window.location.hash.startsWith("#/atendimento")
+      ? "atendimento"
+      : "fila";
+
+const digitando = (alvo: EventTarget | null) =>
+  alvo instanceof HTMLInputElement ||
+  alvo instanceof HTMLTextAreaElement ||
+  alvo instanceof HTMLSelectElement ||
+  (alvo instanceof HTMLElement && alvo.isContentEditable);
 
 export default function App({ atendente, onLogout, onReady }: Props) {
   const fila = useFila();
   const meusAtendimentos = useAtendimentos(atendente.id);
   const backend = useBackendHealth();
-  const [aba, setAba] = useState<Pagina>(() => window.location.hash.startsWith("#/historico")
-    ? "historico" : window.location.hash.startsWith("#/atendimento") ? "atendimento" : "fila");
+  const [aba, setAba] = useState<Pagina>(paginaDaRota);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [urgencia, setUrgencia] = useState<NivelUrgencia | null>(null);
+  const [ordenarPorEspera, setOrdenarPorEspera] = useState(false);
   const atendimento = meusAtendimentos.itens;
   const [modal, setModal] = useState<ModalType>(null);
   const [ocupado, setOcupado] = useState(false);
@@ -57,17 +87,14 @@ export default function App({ atendente, onLogout, onReady }: Props) {
   const maisAntiga = fila.itens?.length
     ? fila.itens.reduce((a, b) => (Date.parse(b.abertoEm) < Date.parse(a.abertoEm) ? b : a))
     : undefined;
+  const conversaAberta = aba === "atendimento" && emAtendimento;
 
   useEffect(() => () => clearTimeout(toastTimer.current), []);
   useEffect(() => {
     if (!fila.carregando && !meusAtendimentos.carregandoInicial) onReady?.();
   }, [fila.carregando, meusAtendimentos.carregandoInicial, onReady]);
   useEffect(() => {
-    const sincronizarRota = () => {
-      if (!window.location.hash.startsWith("#/simulador"))
-        setAba(window.location.hash.startsWith("#/historico")
-          ? "historico" : window.location.hash.startsWith("#/atendimento") ? "atendimento" : "fila");
-    };
+    const sincronizarRota = () => setAba(paginaDaRota());
     window.addEventListener("hashchange", sincronizarRota);
     return () => window.removeEventListener("hashchange", sincronizarRota);
   }, []);
@@ -75,6 +102,11 @@ export default function App({ atendente, onLogout, onReady }: Props) {
     clearTimeout(toastTimer.current);
     setToast({ text, erro });
     toastTimer.current = setTimeout(() => setToast(null), erro ? 8000 : 5000);
+  }, []);
+  const ir = useCallback((destino: Pagina) => {
+    setAba(destino);
+    setSelectedId(null);
+    window.location.hash = HASH_DA_PAGINA[destino];
   }, []);
   const abrir = (id: string) => {
     const ativo = document.activeElement;
@@ -100,14 +132,27 @@ export default function App({ atendente, onLogout, onReady }: Props) {
     if (!selectedId || aba !== "fila" || modal) return;
     const aoTeclar = (e: KeyboardEvent) => {
       // No campo de resposta, Esc não pode fechar o painel e jogar fora o texto digitado.
-      const emCampo =
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement;
-      if (e.key === "Escape" && !emCampo) fecharPainel();
+      if (e.key === "Escape" && !digitando(e.target)) fecharPainel();
     };
     window.addEventListener("keydown", aoTeclar);
     return () => window.removeEventListener("keydown", aoTeclar);
   }, [selectedId, aba, modal, fecharPainel]);
+  useEffect(() => {
+    // Atalhos: 1, 2 e 3 trocam de aba; ? mostra a lista. Nunca enquanto se digita.
+    const aoTeclar = (e: KeyboardEvent) => {
+      if (modal || digitando(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+      const destino = ({ "1": "fila", "2": "atendimento", "3": "historico" } as const)[e.key as "1" | "2" | "3"];
+      if (destino) {
+        e.preventDefault();
+        ir(destino);
+      } else if (e.key === "?") {
+        e.preventDefault();
+        setModal("atalhos");
+      }
+    };
+    window.addEventListener("keydown", aoTeclar);
+    return () => window.removeEventListener("keydown", aoTeclar);
+  }, [modal, ir]);
   const openSettings = () => {
     setModal("settings");
   };
@@ -151,24 +196,18 @@ export default function App({ atendente, onLogout, onReady }: Props) {
       fila.recarregar();
     }
   };
-  const goHome = () => {
-    setAba("fila");
-    setSelectedId(null);
-    window.location.hash = "#/";
-  };
-  const goAtendimento = () => {
-    setAba("atendimento");
-    setSelectedId(null);
-    window.location.hash = "#/atendimento";
-  };
-  const goHistorico = () => {
-    setAba("historico");
-    setSelectedId(null);
-    window.location.hash = "#/historico";
-  };
   const abrirEncerramento = () => {
     setResumoEncerramento("");
     setModal("resolve");
+  };
+  const abrirMaisAntiga = (conversaId: string) => {
+    if (aba !== "fila") ir("fila");
+    setUrgencia(null);
+    abrir(conversaId);
+  };
+  const alternarOrdem = () => {
+    if (aba !== "fila") ir("fila");
+    setOrdenarPorEspera((valor) => !valor);
   };
   const dateLabel = new Intl.DateTimeFormat("pt-BR", {
     day: "2-digit",
@@ -180,29 +219,25 @@ export default function App({ atendente, onLogout, onReady }: Props) {
     <>
       <div className={`app-shell ${aba === "atendimento" ? "active-chat-open" : aba === "historico" ? "history-open" : ""}`}>
         <Sidebar
-          count={aguardando}
-          activeCount={atendimento.length}
-          activePage={aba}
+          aguardando={aguardando}
+          emAtendimento={atendimento.length}
+          pagina={aba}
           atendente={atendente}
           backend={backend}
           demo={DEMO_ATIVO}
-          onHome={goHome}
-          onAtendimento={goAtendimento}
-          onHistorico={goHistorico}
+          onIr={ir}
+          onAtalhos={() => setModal("atalhos")}
           onSettings={openSettings}
           onLogout={onLogout}
         />
         <main className="main-content">
           <header className="page-header">
             <div>
-              <div className="breadcrumb">
-                Atendimento <span>/</span> <b>{aba === "fila" ? "Visão geral" : aba === "historico" ? "Consulta" : "Meu espaço"}</b>
-              </div>
               <h1>
-                {aba === "fila" ? "Fila de conversas" : aba === "historico" ? "Histórico" : "Em atendimento"}
+                Fila de conversas
                 <span className="heading-dot" />
               </h1>
-              <p>{aba === "fila" ? "Cada conversa, um atendimento mais próximo." : aba === "historico" ? "Tudo o que foi atendido, fácil de encontrar." : "Suas conversas reunidas para seguir de onde você parou."}</p>
+              <p>{SUBTITULO[aba]}</p>
             </div>
             <div className="header-actions">
               <span className="today">{dateLabel}</span>
@@ -225,65 +260,73 @@ export default function App({ atendente, onLogout, onReady }: Props) {
               </button>
             </div>
           </header>
+          {!conversaAberta && (
+            <Metrics
+              fila={fila.itens}
+              minhas={atendimento.length}
+              agora={fila.atualizadoEm}
+              ordenarPorEspera={ordenarPorEspera}
+              onAguardando={() => { setUrgencia(null); ir("fila"); }}
+              onMaisAntiga={abrirMaisAntiga}
+              onOrdenarPorEspera={alternarOrdem}
+              onMinhas={() => ir("atendimento")}
+            />
+          )}
+          <AbasDaFila pagina={aba} aguardando={aguardando} emAtendimento={atendimento.length} onIr={ir} />
           {aba === "atendimento" && meusAtendimentos.erro && (
             <div className="error-banner" role="alert">
               <span>Não foi possível atualizar seus atendimentos: {meusAtendimentos.erro}</span>
               <button className="text-button" onClick={meusAtendimentos.recarregar}>Tentar novamente</button>
             </div>
           )}
-          {aba === "historico" ? (
-            <HistoryPage atendente={atendente} />
-          ) : aba === "atendimento" && emAtendimento ? (
-            <ActiveConversation
-              atendimentos={atendimento}
-              selectedId={emAtendimento.detalhe.conversaId}
-              agora={fila.atualizadoEm}
-              ocupado={ocupado}
-              onSelect={abrir}
-              onBack={fecharPainel}
-              onResolve={abrirEncerramento}
-              onMessageSent={meusAtendimentos.adicionarMensagem}
-            />
-          ) : (
-            <>
-              {aba === "fila" ? (
-                <Metrics fila={fila.itens} minhas={atendimento.length} agora={fila.atualizadoEm} />
-              ) : (
-                <ActiveOverview
-                  atendente={atendente}
-                  atendimento={atendimento}
-                  onSelect={abrir}
-                  onQueue={goHome}
-                />
-              )}
+          <div className="painel-da-aba" key={conversaAberta ? `conversa-${selectedId}` : aba}>
+            {aba === "historico" ? (
+              <HistoryPage atendente={atendente} />
+            ) : conversaAberta ? (
+              <ActiveConversation
+                atendimentos={atendimento}
+                selectedId={emAtendimento.detalhe.conversaId}
+                agora={fila.atualizadoEm}
+                ocupado={ocupado}
+                onSelect={abrir}
+                onBack={fecharPainel}
+                onResolve={abrirEncerramento}
+                onMessageSent={meusAtendimentos.adicionarMensagem}
+              />
+            ) : (
               <ConversationTable
                 fila={fila.itens}
                 atendimento={atendimento}
-                aba={aba as Aba}
-                onAba={abaSelecionada => abaSelecionada === "fila" ? goHome() : goAtendimento()}
+                aba={aba}
                 selectedId={selectedId}
                 onSelect={abrir}
                 erro={fila.erro}
                 carregando={fila.carregando}
                 agora={fila.atualizadoEm}
                 onRefresh={() => { fila.recarregar(); meusAtendimentos.recarregar(); }}
+                urgencia={urgencia}
+                onUrgencia={setUrgencia}
+                ordenarPorEspera={ordenarPorEspera}
+                onOrdenarPorEspera={() => setOrdenarPorEspera((valor) => !valor)}
               />
-              <footer className="main-footer">
-                <span>
-                  <i />
-                  {aba === "atendimento"
-                    ? `${plural(atendimento.length, "conversa em atendimento", "conversas em atendimento")} por você`
-                    : fila.itens
-                      ? `Fila atualizada às ${horaExata(fila.atualizadoEm)}`
-                      : fila.erro
-                        ? "Fila indisponível"
-                        : "Carregando a fila…"}
-                </span>
-                <span>
-                  WXN Tecnologia <b>·</b> Atualização automática a cada 15 s
-                </span>
-              </footer>
-            </>
+            )}
+          </div>
+          {!conversaAberta && aba !== "historico" && (
+            <footer className="main-footer">
+              <span>
+                <i />
+                {aba === "atendimento"
+                  ? `${plural(atendimento.length, "conversa em atendimento", "conversas em atendimento")} por você`
+                  : fila.itens
+                    ? `Fila atualizada às ${horaExata(fila.atualizadoEm)}`
+                    : fila.erro
+                      ? "Fila indisponível"
+                      : "Carregando a fila…"}
+              </span>
+              <span>
+                WXN Tecnologia <b>·</b> Atualização automática a cada 15 s <b>·</b> Tecle <kbd>?</kbd> para ver os atalhos
+              </span>
+            </footer>
           )}
         </main>
         {aba === "fila" && <aside
@@ -317,7 +360,7 @@ export default function App({ atendente, onLogout, onReady }: Props) {
         </div>
       </div>
       {modal === "settings" && (
-        <Modal title="Configurações" onClose={() => setModal(null)}>
+        <Modal title="Minha conta" onClose={() => setModal(null)}>
           <div className="settings-profile">
             <span className="avatar profile-avatar">
               {iniciais(atendente.nome)}
@@ -357,6 +400,18 @@ export default function App({ atendente, onLogout, onReady }: Props) {
             <button className="button" onClick={() => setModal(null)}>
               Concluir
             </button>
+          </div>
+        </Modal>
+      )}
+      {modal === "atalhos" && (
+        <Modal title="Atalhos de teclado" onClose={() => setModal(null)}>
+          <ul className="lista-atalhos">
+            {ATALHOS.map(([tecla, acao]) => (
+              <li key={tecla}><kbd>{tecla}</kbd><span>{acao}</span></li>
+            ))}
+          </ul>
+          <div className="modal-actions">
+            <button className="button" onClick={() => setModal(null)}>Entendi</button>
           </div>
         </Modal>
       )}
@@ -405,7 +460,7 @@ export default function App({ atendente, onLogout, onReady }: Props) {
               className="button"
               onClick={() => {
                 setModal(null);
-                goHome();
+                ir("fila");
               }}
             >
               Ver fila de conversas

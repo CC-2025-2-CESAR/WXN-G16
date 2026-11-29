@@ -301,13 +301,48 @@ class RoteadorDeIntencaoTest {
 	}
 
 	@Test
-	void pedidoDeHumanoEncaminhaComOMotivo() {
+	void pedidoDeHumanoLogoDeCaraOfereceAjudaAntes() {
 		DecisaoDoTurno decisao = turno("Quero falar com um atendente", ResultadoIntencao.certa(Intencao.FALAR_COM_HUMANO));
+
+		assertEquals(new Responder(RoteadorDeIntencao.OFERECER_AJUDA_ANTES), decisao);
+		verifyNoInteractions(llm);
+	}
+
+	@Test
+	void quemInsisteNoAtendenteVaiParaAFilaComOMotivo() {
+		turno("Quero falar com um atendente", ResultadoIntencao.certa(Intencao.FALAR_COM_HUMANO));
+		lilyDisse(RoteadorDeIntencao.OFERECER_AJUDA_ANTES);
+
+		DecisaoDoTurno decisao = turno("Quero falar com uma pessoa", ResultadoIntencao.certa(Intencao.FALAR_COM_HUMANO));
 
 		Encaminhar encaminhar = assertInstanceOf(Encaminhar.class, decisao);
 		assertEquals("O cliente pediu para falar com um atendente", encaminhar.motivo());
 		assertEquals(RoteadorDeIntencao.ENCAMINHANDO, encaminhar.texto());
 		verifyNoInteractions(llm);
+	}
+
+	@Test
+	void casoGraveVaiDiretoParaOAtendente() {
+		DecisaoDoTurno decisao = turno("Quero um atendente agora, o sistema caiu e está tudo parado",
+				ResultadoIntencao.certa(Intencao.FALAR_COM_HUMANO));
+
+		assertInstanceOf(Encaminhar.class, decisao);
+	}
+
+	@Test
+	void quemJaContouOProblemaNaoPrecisaPedirDuasVezes() {
+		conversa.adicionarMensagem(conversa.getCliente(), "O relatório de vendas está com valores errados");
+		lilyDisse("Confira os filtros do relatório.");
+		conversa.adicionarMensagem(conversa.getCliente(), "Quero falar com um atendente");
+		when(confirmacaoChamado.temPedidoPendente(EMPRESA.getId(), conversa.getId())).thenReturn(false);
+		when(classificador.classificar(any())).thenReturn(ResultadoIntencao.certa(Intencao.FALAR_COM_HUMANO));
+
+		DecisaoDoTurno decisao = roteador.decidir(conversa, List.of(
+				new MensagemLlm(Papel.USUARIO, "O relatório de vendas está com valores errados"),
+				new MensagemLlm(Papel.ASSISTENTE, "Confira os filtros do relatório."),
+				new MensagemLlm(Papel.USUARIO, "Quero falar com um atendente")));
+
+		assertInstanceOf(Encaminhar.class, decisao);
 	}
 
 	@Test
@@ -319,10 +354,14 @@ class RoteadorDeIntencaoTest {
 	}
 
 	@Test
-	void intencaoIncertaEncaminha() {
-		DecisaoDoTurno decisao = turno("hmm", ResultadoIntencao.certa(Intencao.INCERTO));
+	void intencaoIncertaPerguntaAntesESoNaSegundaVezEncaminha() {
+		DecisaoDoTurno primeira = turno("hmm", ResultadoIntencao.certa(Intencao.INCERTO));
+		assertEquals(new Responder(RoteadorDeIntencao.PEDIR_ESCLARECIMENTO), primeira);
+		lilyDisse(RoteadorDeIntencao.PEDIR_ESCLARECIMENTO);
 
-		Encaminhar encaminhar = assertInstanceOf(Encaminhar.class, decisao);
+		DecisaoDoTurno segunda = turno("sei la", ResultadoIntencao.certa(Intencao.INCERTO));
+
+		Encaminhar encaminhar = assertInstanceOf(Encaminhar.class, segunda);
 		assertEquals(RoteadorDeIntencao.ENCAMINHANDO_POR_DUVIDA, encaminhar.texto());
 	}
 
@@ -330,7 +369,7 @@ class RoteadorDeIntencaoTest {
 	void confiancaAbaixoDoLimiarViraIncertaMesmoComIntencaoDefinida() {
 		DecisaoDoTurno decisao = turno("acho que quero consultar algo", new ResultadoIntencao(Intencao.CONSULTAR_DEMANDA, 0.69));
 
-		assertInstanceOf(Encaminhar.class, decisao);
+		assertEquals(new Responder(RoteadorDeIntencao.PEDIR_ESCLARECIMENTO), decisao);
 		verifyNoInteractions(consultaDemanda);
 	}
 

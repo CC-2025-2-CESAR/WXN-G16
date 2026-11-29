@@ -1,5 +1,6 @@
 package br.com.wxnchatbot.backend.integracao.wxn.mock;
 
+import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -16,13 +17,17 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import br.com.wxnchatbot.backend.integracao.wxn.CabecalhosWxn;
 import br.com.wxnchatbot.backend.integracao.wxn.Chamado;
+import br.com.wxnchatbot.backend.integracao.wxn.Demanda;
 import br.com.wxnchatbot.backend.integracao.wxn.ErroApi;
+import br.com.wxnchatbot.backend.integracao.wxn.Fatura;
 import br.com.wxnchatbot.backend.integracao.wxn.NovoChamado;
+import br.com.wxnchatbot.backend.integracao.wxn.ServicoContratado;
 
 @RestController
 @Profile("mock")
@@ -35,11 +40,42 @@ public class MockWxnController {
 	private static final Pattern PADRAO_PROTOCOLO = Pattern.compile("^[A-Z0-9][A-Z0-9_-]{2,39}$");
 
 	private final MockWxnDados dados;
+	private final MockPortalDoCliente portal;
 	private final long atrasoLentoMs;
 
-	public MockWxnController(MockWxnDados dados, @Value("${wxn.mock.atraso-lento-ms:6000}") long atrasoLentoMs) {
+	public MockWxnController(MockWxnDados dados, MockPortalDoCliente portal,
+			@Value("${wxn.mock.atraso-lento-ms:6000}") long atrasoLentoMs) {
 		this.dados = dados;
+		this.portal = portal;
 		this.atrasoLentoMs = atrasoLentoMs;
+	}
+
+	@GetMapping("/demandas")
+	public List<Demanda> listarDemandas(@RequestHeader(CabecalhosWxn.EMPRESA_ID) UUID empresaId) {
+		return dados.listar(empresaId);
+	}
+
+	@GetMapping("/portal/servicos")
+	public List<ServicoContratado> servicos(@RequestHeader(CabecalhosWxn.EMPRESA_ID) UUID empresaId) {
+		return portal.servicos(empresaId);
+	}
+
+	@GetMapping("/portal/indicadores/{codigo}")
+	public ResponseEntity<Object> indicador(@RequestHeader(CabecalhosWxn.EMPRESA_ID) UUID empresaId,
+			@PathVariable String codigo, @RequestParam(defaultValue = "6") int meses) {
+		if (!portal.indicadorExiste(codigo)) {
+			return erro(HttpStatus.NOT_FOUND, ErroApi.INDICADOR_INEXISTENTE, "Indicador inexistente");
+		}
+		return portal.indicador(empresaId, codigo, meses)
+				.<ResponseEntity<Object>>map(ResponseEntity::ok)
+				.orElseGet(() -> erro(HttpStatus.NOT_FOUND, ErroApi.SERVICO_NAO_CONTRATADO,
+						"A empresa não contratou o serviço deste indicador"));
+	}
+
+	@GetMapping("/portal/faturas")
+	public List<Fatura> faturas(@RequestHeader(CabecalhosWxn.EMPRESA_ID) UUID empresaId,
+			@RequestParam(defaultValue = "6") int meses) {
+		return portal.faturas(empresaId, meses);
 	}
 
 	@GetMapping("/demandas/{protocolo}")

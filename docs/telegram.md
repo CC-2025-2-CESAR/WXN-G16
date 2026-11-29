@@ -111,7 +111,10 @@ Service já atende isso: `https://wxn-g16-backend.azurewebsites.net/webhook/tele
 ## O que a Lily faz no Telegram
 
 - `/start` recebe as boas-vindas, sem chamar a Lily.
-- Texto vai para a Lily, igual ao WhatsApp e ao simulador (consultar protocolo, abrir chamado, dúvida, atendente).
+- Texto vai para a Lily, igual ao WhatsApp (consultar demandas, painéis e planilhas, abrir chamado, dúvida, atendente).
+- Quando a Lily manda um painel, o gráfico chega como **foto**, a planilha como **documento** e o link do painel como o
+  botão **Abrir painel completo**. O Telegram só aceita botão com link `https`: na máquina (`http://localhost`), o link
+  vai no texto.
 - Foto, áudio, figurinha e arquivo recebem "por enquanto só entendo mensagens de texto".
 - Só conversa **de um a um** com o bot: grupos, supergrupos e canais são ignorados. Mensagens de outros bots também.
 - Respostas acima de 4096 caracteres (o limite do `sendMessage`) são divididas.
@@ -144,7 +147,7 @@ até a conversa ser encerrada. A API é `POST/GET /api/conversas/{id}/atendiment
 
 - **A resposta do atendente chega ao Telegram, mas o cliente não é avisado se ela falhar do lado dele.** Se o Telegram
   recusar a entrega (por exemplo, o cliente bloqueou o bot), a mensagem continua no histórico e o dashboard avisa o
-  atendente. No WhatsApp e no simulador a resposta do atendente ainda não sai.
+  atendente. Pelo WhatsApp do Twilio a resposta do atendente também sai; pelo WhatsApp da Meta, ainda não.
 - **Cada canal é um cliente diferente:** a mesma pessoa pelo Telegram e pelo WhatsApp aparece como dois clientes, porque
   a identificação do cliente vem do canal (telefone ou `tg:<id>`).
 - **A ordem das mensagens e os repetidos:** o processamento é em segundo plano e a lista de atualizações já vistas fica em

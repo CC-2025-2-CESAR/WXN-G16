@@ -6,9 +6,10 @@ const SELOS: Record<OrigemConversa, { rotulo: string; dica: string }> = {
     rotulo: 'Demonstração',
     dica: 'Dados fictícios de demonstração: não é uma pessoa de verdade.',
   },
+  // O valor continua SIMULADOR no banco; na tela é "Teste": conversas criadas pela API de chat, sem canal de verdade.
   SIMULADOR: {
-    rotulo: 'Simulador',
-    dica: 'Conversa de teste, escrita por alguém do grupo no simulador de WhatsApp.',
+    rotulo: 'Teste',
+    dica: 'Conversa de teste, criada pela API de chat por alguém do grupo: não é um cliente de verdade.',
   },
   WHATSAPP: {
     rotulo: 'WhatsApp',

@@ -140,7 +140,7 @@ Use a URL `https://...` que ele mostrar, mais `/webhook/whatsapp`. Só mensagens
   brasileira verificada (Etapas 2 e 3 do painel), o que pede documentos, CNPJ e forma de pagamento; num produto real, a
   conta tem que ser da própria WXN. O canal real fica fora do PoC do SR2 (Sprint 5 do
   [`backlog-implementacao.md`](backlog-implementacao.md)). Enquanto isso, o backend se valida com o teste assinado
-  ("Testando sem a Meta") e a demonstração usa o simulador de chat. Não confirmado: se uma resposta dentro da janela de
+  ("Testando sem a Meta") e a demonstração usa o Telegram ou o WhatsApp do Twilio ([`twilio-whatsapp.md`](twilio-whatsapp.md)). Não confirmado: se uma resposta dentro da janela de
   24 h também seria barrada.
 * **Só texto.** Áudio e imagem recebem o aviso "por enquanto só entendo mensagens de texto".
 * **Usuários com username (sem telefone).** Desde abril de 2026 a Meta pode entregar a mensagem sem `from` nem `wa_id`

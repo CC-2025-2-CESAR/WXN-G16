@@ -130,7 +130,7 @@ public class AtendimentoServico {
 
 	private static String avisoSemCanal(OrigemConversa origem) {
 		return switch (origem) {
-			case SIMULADOR -> "Conversa do simulador: a mensagem foi salva no histórico, mas o simulador não a recebe.";
+			case SIMULADOR -> "Conversa de teste: a mensagem foi salva no histórico, mas não sai para nenhum aplicativo.";
 			case DEMONSTRACAO -> "Conversa de demonstração: a mensagem foi salva no histórico, mas não sai para nenhum aplicativo.";
 			case WHATSAPP -> "O envio pelo WhatsApp ainda não está disponível: a mensagem foi salva no histórico, mas o cliente não a recebeu.";
 			case TELEGRAM -> "O Telegram está desligado neste servidor: a mensagem foi salva no histórico, mas o cliente não a recebeu.";
@@ -138,7 +138,7 @@ public class AtendimentoServico {
 	}
 
 	private static MensagemResumo resumir(Mensagem mensagem) {
-		return new MensagemResumo(mensagem.getTipoRemetente(), mensagem.getConteudo(), mensagem.getEnviadaEm());
+		return MensagemResumo.de(mensagem);
 	}
 
 	/** O que sobra de uma gravação para a entrega: a mensagem, a origem da conversa e quem recebe (fora da transação). */
