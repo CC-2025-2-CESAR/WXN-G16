@@ -5,6 +5,9 @@ import { data, type Unidade } from './formatos';
 import './relatorio.css';
 
 type Celula = { texto: string; numero: number | null; formato: string };
+
+/** Números alinham à direita (a coluna e o título dela); texto, à esquerda. */
+const ehNumero = (celula?: Celula) => !!celula && celula.numero !== null && celula.formato !== 'TEXTO';
 type Conteudo = {
   titulo: string;
   subtitulo: string | null;
@@ -139,13 +142,17 @@ function Painel({ relatorio }: { relatorio: Relatorio }) {
           <div className="rel-tabela">
             <table>
               <thead>
-                <tr>{conteudo.tabela.colunas.map((coluna) => <th key={coluna}>{coluna}</th>)}</tr>
+                <tr>
+                  {conteudo.tabela.colunas.map((coluna, j) => (
+                    <th key={coluna} className={ehNumero(conteudo.tabela?.linhas[0]?.[j]) ? 'numero' : ''}>{coluna}</th>
+                  ))}
+                </tr>
               </thead>
               <tbody>
                 {conteudo.tabela.linhas.map((linha, i) => (
                   <tr key={i}>
                     {linha.map((celula, j) => (
-                      <td key={j} className={celula.numero !== null && celula.formato !== 'TEXTO' ? 'numero' : ''}>
+                      <td key={j} className={ehNumero(celula) ? 'numero' : ''}>
                         {celula.texto}
                       </td>
                     ))}

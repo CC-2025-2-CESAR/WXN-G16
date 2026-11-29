@@ -31,6 +31,8 @@
 }
 .rel-conteudo {
   display: grid;
+  /* minmax(0, 1fr): um cartão nunca fica mais largo que a tela; a tabela larga rola dentro dele. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
   max-width: 1040px;
   margin: 0 auto;
@@ -150,12 +152,17 @@
   overflow-x: auto;
   margin-top: 12px;
 }
+/* O styles.css do painel vale para a página toda e fixa as larguras de qualquer tabela (table-layout: fixed, % por
+   coluna, última coluna sem padding). Aqui as colunas seguem o conteúdo: os seletores ".rel-tabela table th/td" pesam
+   mais que os "th:last-child" de lá. */
 .rel-tabela table {
   width: 100%;
   border-collapse: collapse;
   font-size: 14px;
+  table-layout: auto;
 }
-.rel-tabela th {
+.rel-tabela table th {
+  width: auto;
   padding: 10px 12px;
   border-bottom: 1px solid #dde6f0;
   background: #f6f9fd;
@@ -165,16 +172,19 @@
   text-align: left;
   white-space: nowrap;
 }
-.rel-tabela td {
+.rel-tabela table td {
+  width: auto;
   padding: 11px 12px;
   border-bottom: 1px solid #edf2f8;
   white-space: nowrap;
 }
-.rel-tabela td.numero {
+.rel-tabela table th.numero,
+.rel-tabela table td.numero {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
 .rel-tabela tbody tr {
+  cursor: default;
   transition: background 0.15s;
 }
 .rel-tabela tbody tr:hover {
@@ -349,6 +359,18 @@
   .rel-acoes .rel-botao {
     flex: 1 1 100%;
     justify-content: center;
+  }
+  /* No celular o texto quebra e os números não: a tabela cabe na tela sem rolar para o lado. */
+  .rel-tabela table {
+    font-size: 13px;
+  }
+  .rel-tabela table th,
+  .rel-tabela table td {
+    padding: 10px 6px;
+  }
+  .rel-tabela table th,
+  .rel-tabela table td:not(.numero) {
+    white-space: normal;
   }
   .grafico-grade text,
   .grafico-rotulo {
