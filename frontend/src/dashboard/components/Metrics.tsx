@@ -41,11 +41,16 @@ export function Metrics({ fila, minhas, agora, ordenarPorEspera, onAguardando, o
     ? itens.reduce((a, b) => (Date.parse(b.abertoEm) < Date.parse(a.abertoEm) ? b : a))
     : undefined;
   const media = esperas.length ? duracao(esperas.reduce((soma, e) => soma + e, 0) / esperas.length) : "—";
-  const porUrgencia = {
-    ALTA: itens.filter((c) => c.urgencia === "ALTA").length,
-    MEDIA: itens.filter((c) => c.urgencia === "MEDIA").length,
-    BAIXA: itens.filter((c) => c.urgencia === "BAIXA").length,
-  };
+  // Só as urgências que têm alguém, para caber no cartão: "2 alta · 5 baixa".
+  const porUrgencia = (
+    [
+      ["ALTA", "alta", "u-alta"],
+      ["MEDIA", "média", "u-media"],
+      ["BAIXA", "baixa", "u-baixa"],
+    ] as const
+  )
+    .map(([nivel, rotulo, classe]) => ({ rotulo, classe, total: itens.filter((c) => c.urgencia === nivel).length }))
+    .filter((u) => u.total > 0);
 
   const cards: Card[] = [
     {
@@ -53,9 +58,9 @@ export function Metrics({ fila, minhas, agora, ordenarPorEspera, onAguardando, o
       valor: fila ? <Numero valor={itens.length} /> : "—",
       nota: itens.length ? (
         <span className="metric-urgencias">
-          <i className="u-alta" />{porUrgencia.ALTA} alta
-          <i className="u-media" />{porUrgencia.MEDIA} média
-          <i className="u-baixa" />{porUrgencia.BAIXA} baixa
+          {porUrgencia.map((u) => (
+            <span key={u.rotulo}><i className={u.classe} />{u.total} {u.rotulo}</span>
+          ))}
         </span>
       ) : "ninguém na fila",
       dica: "Ver as conversas aguardando",
@@ -114,9 +119,6 @@ export function Metrics({ fila, minhas, agora, ordenarPorEspera, onAguardando, o
           <div className="metric-value">{c.valor}</div>
           <div className="metric-bottom">
             <span>{c.nota}</span>
-            <span className="metric-seta" aria-hidden="true">
-              <Icon name="arrow-up-right" />
-            </span>
           </div>
         </button>
       ))}
