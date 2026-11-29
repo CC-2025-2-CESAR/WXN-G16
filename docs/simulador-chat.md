@@ -1,71 +1,59 @@
-# Simulador de WhatsApp
+# Testar a Lily sem WhatsApp
 
-Uma tela que imita o WhatsApp para conversar com a Lily sem depender da Meta (tarefa FE-03 do
-[`backlog-implementacao.md`](backlog-implementacao.md)). O cliente "escreve" num celular desenhado na tela e a Lily
-responde. Com o backend ativo, as mensagens passam por `POST /api/chat/mensagens` (veja
-[`chatbot-lily.md`](chatbot-lily.md)); na prévia local, as respostas são simuladas no navegador. O código está em
-`frontend/src/simulador`.
+O **simulador de WhatsApp** (a tela `#/simulador`, tarefa FE-03 do [`backlog-implementacao.md`](backlog-implementacao.md))
+**saiu do painel** em novembro de 2026: o painel ficou só com a fila de conversas (Aguardando, Em atendimento e
+Histórico). Para conversar com a Lily sem a Meta, use um destes caminhos:
 
-Serve para testar a Lily, ensaiar a demonstração e ver a conversa cair na fila de atendimento. Não serve para testar a
-Meta: o webhook, a assinatura e o envio real continuam descritos em [`whatsapp.md`](whatsapp.md), e o número de teste da
-Meta não entrega para o Brasil.
+| Caminho | Bom para | Como |
+|---|---|---|
+| **Telegram** | Demonstração e teste de ponta a ponta: mostra o gráfico, a planilha e o botão do painel | [`telegram.md`](telegram.md) |
+| **WhatsApp pelo Twilio** | Mostrar a Lily no WhatsApp de verdade (sandbox) | [`twilio-whatsapp.md`](twilio-whatsapp.md) |
+| **API de chat** | Testes rápidos e scripts, sem celular | Abaixo |
 
-## Como subir
+Conversas criadas pela API de chat aparecem no painel com o selo **Teste** (no banco a origem continua `SIMULADOR`).
 
-1. **Banco e backend**, no perfil `dev` (o padrão), que liga a API de chat e a API simulada da WXN. Veja o
-   [README](../README.md) para o banco e `docs/chatbot-lily.md` para `CHATBOT_LLM`:
+## API de chat
 
-   ```bash
-   cd backend
-   ./mvnw spring-boot:run
-   ```
+`POST /api/chat/mensagens` recebe a mensagem como se viesse de um cliente: `{"telefone", "nome", "texto"}`. O servidor
+reconhece o cliente pelo telefone (o mesmo telefone continua a mesma conversa) e o nome só vale na primeira mensagem.
+A resposta traz o `status` da conversa, a `resposta` da Lily e os `anexos` (gráfico, planilha e link do painel); veja
+"Testando pela API" em [`chatbot-lily.md`](chatbot-lily.md#testando-pela-api).
 
-   No PowerShell: `.\mvnw.cmd spring-boot:run`.
+Ela só existe com `chat.api.habilitada=true` (perfil `dev`, ou `CHAT_API_HABILITADA=true`), fica desligada em `prod`
+(ligue só numa demonstração) e **exige o login de um atendente**, com a sessão no cabeçalho `X-Auth-Token` e o token
+CSRF em `X-XSRF-TOKEN` (veja [`autenticacao-atendentes.md`](autenticacao-atendentes.md)).
 
-2. **Frontend**, em outro terminal:
+No PowerShell, com o backend em `dev` na porta 8080 e uma conta de atendente provisionada. O e-mail e a senha vêm de
+variáveis de ambiente, para a senha não ficar no histórico do terminal:
 
-   ```bash
-   cd frontend
-   npm install
-   npm run dev
-   ```
+```powershell
+$api = 'http://localhost:8080'
 
-3. Entre com uma conta de funcionário e abra `http://localhost:5173/#/simulador`. Na fila de atendimento, o botão
-   **Simulador de chat** do menu leva para a mesma tela, e **← Fila de atendimento** volta.
+# 1. Uma sessão e o token CSRF
+$r = Invoke-WebRequest "$api/api/auth/csrf" -UseBasicParsing
+$sessao = $r.Headers['X-Auth-Token']
+$csrf = ($r.Content | ConvertFrom-Json).token
 
-Para testar sem backend, abra `http://localhost:5173/?demo=1#/simulador` e entre com uma conta de teste descrita no
-[README do frontend](../frontend/README.md). Nesse modo as respostas são locais e simuladas; pedir um atendente
-adiciona a conversa à fila da prévia. O modo demo não testa a API real nem a Lily com Gemini.
+# 2. Entrar (a sessão muda no login, e o CSRF vem de novo)
+$login = @{ email = $env:WXN_EMAIL; senha = $env:WXN_SENHA } | ConvertTo-Json
+$r = Invoke-WebRequest "$api/api/auth/login" -Method Post -ContentType 'application/json' -Body $login -UseBasicParsing `
+  -Headers @{ 'X-Auth-Token' = $sessao; 'X-XSRF-TOKEN' = $csrf }
+$sessao = $r.Headers['X-Auth-Token']
+$csrf = ((Invoke-WebRequest "$api/api/auth/csrf" -Headers @{ 'X-Auth-Token' = $sessao } -UseBasicParsing).Content |
+  ConvertFrom-Json).token
 
-A API de chat só existe com `chat.api.habilitada=true` (perfil `dev`, ou `CHAT_API_HABILITADA=true`). Se estiver
-desligada, a tela avisa. No Azure ela fica desligada em `prod`; ligue só para uma demonstração.
+# 3. Falar com a Lily como um cliente
+function Enviar($texto) {
+  $corpo = [System.Text.Encoding]::UTF8.GetBytes((@{ telefone = '81999990000'; nome = 'Cliente de teste'; texto = $texto } |
+    ConvertTo-Json))
+  $r = Invoke-WebRequest "$api/api/chat/mensagens" -Method Post -ContentType 'application/json; charset=utf-8' `
+    -Body $corpo -UseBasicParsing -Headers @{ 'X-Auth-Token' = $sessao; 'X-XSRF-TOKEN' = $csrf }
+  [System.Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray()) | ConvertFrom-Json
+}
+Enviar 'me manda o painel de vendas'
+Enviar 'quero falar com um atendente'
+```
 
-Com o padrão `CHATBOT_LLM=fake`, a Lily decide por regras (consulta de protocolo, pedido de atendente, chamado) e
-responde "[resposta simulada da Lily] Recebi: ..." para o que as regras não reconhecem. Para respostas de verdade, suba o
-backend com `CHATBOT_LLM=gemini` e a chave em `GEMINI_API_KEY` (veja `docs/chatbot-lily.md`).
-
-## O que a tela faz
-
-- **Cliente simulado:** o telefone (com DDD) e o nome opcional. O servidor reconhece o cliente pelo telefone: o mesmo
-  telefone continua a mesma conversa, e **Cliente novo** gera um telefone aleatório para começar do zero. O nome só vale
-  na primeira mensagem de um cliente.
-- **Celular:** bolhas do cliente e da Lily com hora, "digitando…" enquanto espera, "lida" quando a Lily responde, e aviso
-  de que o servidor está acordando se a resposta demorar mais de 4 s (o servidor gratuito do Azure leva uns 30 s na
-  primeira vez). Enter envia, Shift+Enter quebra a linha.
-- **Frases prontas:** botões com exemplos (consulta de protocolo, abrir chamado, urgência, falar com atendente).
-- **Estado no servidor:** mostra se a conversa está com a Lily, aguardando atendente, com atendente ou encerrada. Quando
-  a Lily encaminha, aparece um aviso no celular e um link para a fila de atendimento, onde a conversa já está.
-- **Erros:** se o envio falhar, a mensagem fica marcada como "não enviada" com o botão **Tentar de novo**.
-
-## Limitações
-
-- **A tela não busca o histórico no servidor.** As mensagens ficam no `localStorage` do navegador, por telefone, e voltam
-  ao recarregar a página. **Limpar a tela** apaga só essa cópia; a conversa no servidor continua, então para recomeçar
-  use **Cliente novo**.
-- **Com a API real, as respostas do atendente não chegam ao celular.** O backend ainda não envia a resposta do
-  atendente ao canal (mesma limitação do WhatsApp real, veja `whatsapp.md`). Na prévia local, ao voltar ao simulador,
-  as respostas do atendente aparecem na conversa.
-- Só texto, até 4000 caracteres por mensagem.
-- A API de chat exige uma sessão de funcionário e fica desligada por padrão em produção.
-- Não há testes automatizados do frontend ainda (tarefa FE-09); a tela foi verificada à mão, no navegador, contra um
-  backend real.
+A ida e a volta são em UTF-8 de propósito: sem isso, o PowerShell 5.1 (o que vem no Windows) estraga os acentos. Com o
+padrão `CHATBOT_LLM=fake`, a Lily decide por regras e responde com textos prontos; para respostas da Gemini, veja
+[`chatbot-lily.md`](chatbot-lily.md#configuração-variáveis-de-ambiente).

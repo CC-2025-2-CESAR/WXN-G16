@@ -1,13 +1,13 @@
 # Como a Lily decide o que fazer (intenção, triagem e encaminhamento)
 
-Este documento descreve o caminho de uma mensagem, da entrada pela API (ou pelo WhatsApp) até a resposta, e como ligar
-a LLM real. Código em `backend/src/main/java/br/com/wxnchatbot/backend/chatbot`, `service/ChatServico`,
-`service/OrquestradorConversaServico` e `llm`.
+Este documento descreve o caminho de uma mensagem, da entrada (Telegram, WhatsApp ou a API de chat) até a resposta, e
+como ligar a LLM real. Código em `backend/src/main/java/br/com/wxnchatbot/backend/chatbot`, `ferramenta`, `relatorio`,
+`service/ChatServico`, `service/OrquestradorConversaServico` e `llm`.
 
 ## O caminho de uma mensagem
 
 ```
-canal (API de chat ou webhook do WhatsApp)
+canal (Telegram, WhatsApp pelo Twilio ou pela Meta, ou a API de chat)
   └─ ChatServico            acha o cliente pelo telefone, acha ou abre a conversa
        └─ OrquestradorConversaServico   grava a mensagem do cliente
             ├─ conversa com um atendente (ou na fila)? só grava; a Lily não responde
@@ -23,12 +23,13 @@ passa a `AGUARDANDO_ATENDENTE` pelo `TicketServico` (que calcula a urgência e o
 
 | Intenção | O que a Lily faz |
 |---|---|
-| `CONSULTAR_DEMANDA` | Acha o protocolo na mensagem (regex, nunca a LLM) e chama `ConsultaDemandaFerramenta`. Sem protocolo, pede. Se o cliente responde que não tem, encaminha |
-| `ABRIR_CHAMADO` | Pede os detalhes (se a mensagem for vaga), mostra título e descrição e pergunta "Posso confirmar?". **Só abre depois de um "sim" claro** |
-| `DUVIDA` | Responde pela LLM, com o prompt da Lily mais a base de conhecimento (`resources/conhecimento/base-wxn.md`). Também cobre cumprimentos e agradecimentos |
-| `FALAR_COM_HUMANO` | Responde e coloca a conversa na fila com um ticket |
+| `CONSULTAR_DEMANDA` | Acha o protocolo na mensagem (regex, nunca a LLM) e chama `ConsultaDemandaFerramenta`. Sem protocolo, procura a demanda pelo título ("a do relatório de vendas") ou mostra as demandas da empresa (as em aberto primeiro, no máximo cinco) |
+| `CONSULTAR_DADOS` | Busca os números da empresa no portal da WXN e responde com eles, mais um gráfico, uma planilha e o link de um painel, conforme o pedido. Veja "Painéis, planilhas e links" |
+| `ABRIR_CHAMADO` | Pede os detalhes (se a mensagem for vaga), mostra título e descrição e pergunta "Posso confirmar?". **Só abre depois de um "sim" claro**. Se o cliente já contou o problema antes, usa essa descrição |
+| `DUVIDA` | Responde pela LLM com o prompt da Lily, os trechos da base de conhecimento que combinam com a pergunta e o contexto do cliente (veja "Base de conhecimento"). Se a LLM cair, responde com o trecho da base que mais combina, quando há um bom o bastante. Também cobre cumprimentos e agradecimentos |
+| `FALAR_COM_HUMANO` | O atendente é o **último recurso**: quem pede logo de cara, sem ter contado nada, ouve antes o que a Lily resolve na hora. Vai direto para a fila quem insiste (pede de novo), quem já contou o problema nesta conversa ou quem relata algo grave (urgência alta) |
 | `FORA_DE_ESCOPO` | Recusa com gentileza (o texto vem do `Redator`, veja "Quem escreve as respostas") |
-| `INCERTO` | Encaminha para um atendente ("na dúvida, chame um humano") |
+| `INCERTO` | Se a base de conhecimento tem a resposta, responde; senão pede para o cliente contar de outro jeito. Só na segunda vez seguida encaminha para um atendente |
 
 Abaixo do limiar de confiança (`chatbot.intencao.limiar-confianca`, 0,7) qualquer intenção vira `INCERTO`.
 
@@ -50,6 +51,63 @@ partida: ajuste com mensagens reais (tarefa IA-07).
 Abrir um chamado grava na API da WXN. Por isso o "sim" é interpretado por regras (`InterpretadorDeConfirmacao`): só vale
 uma mensagem feita *apenas* de palavras de concordância ("sim", "pode abrir", "isso mesmo"). "Ok, mas qual o prazo?" não
 confirma; qualquer "não", "cancela" ou "deixa" cancela. O pedido pendente vale 10 minutos (`PedidosDeChamadoPendentes`).
+
+## Painéis, planilhas e links (`CONSULTAR_DADOS`)
+
+"Me manda o painel de vendas" ou "quero a planilha das faturas dos últimos 3 meses": o `ExtratorDePedidoDeDados` acha o
+assunto, o formato e o período (com o Gemini, o classificador também devolve `assunto`, `formatos` e `meses`). Sem uma
+pista de que o cliente quer ver dados (painel, relatório, gráfico, planilha, "quantos"…), a mensagem não vira consulta;
+faturas e serviços contratados dispensam a pista. Quem fala de demanda, protocolo ou andamento ("o andamento da
+integração de notas") continua na consulta de demanda.
+
+* **Assuntos** (`AssuntoDosDados`): vendas faturadas, disponibilidade do sistema, sincronizações com o ERP, notas
+  fiscais emitidas, chamados de suporte, usuários ativos no portal, faturas e serviços contratados. Sem assunto, a Lily
+  pergunta qual.
+* **Formatos** (`FormatoDaResposta`): `GRAFICO` (PNG), `PLANILHA` (XLSX) e `PAINEL` (link). Os indicadores vão com
+  gráfico, a não ser que o cliente peça só a planilha; o link do painel vai sempre; serviços contratados não têm gráfico.
+* **Período:** de 2 a 12 meses; 6 quando o cliente não diz.
+
+Os números vêm do portal do cliente (`PortalDoClienteGateway`; hoje a API simulada em `/mock/wxn/portal`, com valores
+fictícios que não mudam dentro do mês). A resposta leva os números exatos: se o Gemini mudar um número do rascunho, vale
+o rascunho.
+
+O relatório fica guardado (tabela `relatorio`) com um token aleatório que vence em 30 dias. Quem tem o link vê, sem
+login, como num link compartilhado:
+
+| Endereço | O que é |
+|---|---|
+| `#/r/{token}` (frontend) | O painel: gráfico interativo, tabela e botões para baixar |
+| `GET /api/publico/relatorios/{token}` | Os dados do painel, em JSON |
+| `GET /api/publico/relatorios/{token}/grafico.png` | O gráfico em imagem |
+| `GET /api/publico/relatorios/{token}/planilha/{nome}.xlsx` | A planilha |
+
+Cada canal entrega do seu jeito: o **Telegram** manda o gráfico como foto, a planilha como documento e um botão "Abrir
+painel completo"; o **WhatsApp pelo Twilio** manda o link do painel no texto e o gráfico e a planilha como mídia (o
+Twilio baixa os arquivos pelo endereço público do backend); a **API de chat** devolve a lista `anexos`, e o painel do
+atendente mostra os mesmos anexos na conversa.
+
+## Base de conhecimento (RAG)
+
+Os arquivos `backend/src/main/resources/conhecimento/*.md` são o que a Lily sabe: `base-wxn.md` (quem é a WXN, os
+serviços e o que a Lily faz) e um arquivo por tema (acesso ao portal, integração com o ERP e o Protheus, notas fiscais,
+uso do sistema, financeiro e suporte). Cada arquivo é dividido nas suas seções `## `.
+
+Para cada dúvida, o `BaseDeConhecimento` escolhe o que vai no prompt (o "R" do RAG):
+
+* `base-wxn.md` vai sempre;
+* das outras seções vão as 5 que mais combinam com a pergunta, pelo **BM25** (o ranking clássico dos buscadores: conta
+  as palavras da pergunta em cada trecho e dá mais peso às palavras raras). As palavras são comparadas sem acento, sem o
+  plural e pelos 5 primeiros caracteres ("notas" e "nota fiscal" combinam), e palavras vazias ("de", "para", "como") não
+  contam;
+* uma base pequena (até 6.000 caracteres) vai inteira, sem busca;
+* um trecho com pontuação a partir de 4,0 "responde de verdade" à pergunta: é ele que a Lily usa sozinha quando a
+  mensagem é confusa (`INCERTO`) ou quando a LLM cai.
+
+Junto vai o contexto do cliente (`ContextoDoCliente`): a empresa, os serviços contratados e as 5 demandas mais
+recentes, buscados na API da WXN e guardados por 5 minutos. Se a API não responder, a Lily segue sem eles.
+
+Para ensinar algo novo à Lily, crie ou edite um `.md` em `conhecimento/` com seções `## ` curtas, uma por assunto,
+usando as palavras que o cliente usaria. Não precisa mudar código.
 
 ## Os classificadores
 
@@ -101,26 +159,25 @@ Dá para trocar por outro classificador (por exemplo um modelo próprio para dec
 | `CHAT_API_HABILITADA` | `false` (`true` no perfil `dev`) | Liga `POST /api/chat/mensagens` e `POST /api/conversas/{id}/mensagens` |
 | `CHAT_EMPRESA_PADRAO` | vazio (`Empresa Demonstração` no perfil `dev`) | Empresa onde entram telefones ainda sem cadastro. Vazio = só atende telefones cadastrados |
 | `CHAT_EMPRESA_PADRAO_ID` | vazio (`00000000-0000-0000-0000-000000000001` no perfil `dev`) | Id da empresa padrão. Quando definido, vale no lugar do nome e a empresa é criada com esse id se não existir. No `dev` é o id que a API simulada da WXN conhece |
+| `WXN_API_BASE_URL` | o mock do próprio backend no `dev` | Onde a Lily busca demandas, chamados e os dados dos painéis. Obrigatória em `prod`; veja [`integracao-wxn.md`](integracao-wxn.md) |
+| `RELATORIOS_VALIDADE` | `30d` | Por quanto tempo vale o link de um painel enviado pela Lily |
+| `RELATORIOS_URL_DO_PAINEL` | a primeira origem de `CORS_ALLOWED_ORIGINS` | Endereço do frontend usado nos links `#/r/{token}` |
 
-A API de chat não tem autenticação e cada chamada pode gastar a cota da LLM, por isso fica desligada em produção. No perfil
-`prod,demo` ela fica ligada (o `demo` traz o `dev`): desligue com `CHAT_API_HABILITADA=false` se for expor com Gemini.
+A API de chat exige o login de um atendente e cada chamada pode gastar a cota da LLM, por isso fica desligada em
+produção. No perfil `prod,demo` ela fica ligada (o `demo` traz o `dev`): desligue com `CHAT_API_HABILITADA=false` se for
+expor com Gemini.
 
 ## Testando pela API
 
-Com o backend em `dev` (`./mvnw spring-boot:run`):
+O passo a passo (entrar, pegar o token CSRF e mandar mensagens como um cliente) está em
+[`simulador-chat.md`](simulador-chat.md). O corpo é `{"telefone", "nome", "texto"}`; o mesmo telefone continua a mesma
+conversa. A resposta traz:
 
-```bash
-curl -s localhost:8080/api/chat/mensagens -H 'Content-Type: application/json' \
-  -d '{"telefone":"81999990101","nome":"Maria","texto":"Qual o status da WXN-2026-0001?"}'
-# {"conversaId":"...","resposta":"Demanda WXN-2026-0001 - ... Status: em andamento ...","status":"COM_CHATBOT"}
-
-curl -s localhost:8080/api/chat/mensagens -H 'Content-Type: application/json' \
-  -d '{"telefone":"81999990101","texto":"Quero falar com um atendente"}'
-# status AGUARDANDO_ATENDENTE: a conversa já aparece em GET /api/fila
-```
-
-A resposta traz `"resposta": null` quando a conversa está com um atendente ou na fila: a Lily não fala, e a mensagem do
-cliente só fica gravada.
+* `status`: `COM_CHATBOT` enquanto a Lily atende, `AGUARDANDO_ATENDENTE` quando ela encaminhou (a conversa já aparece em
+  `GET /api/fila`);
+* `resposta`: o texto da Lily, ou `null` quando a conversa está com um atendente ou na fila (a Lily não fala, e a mensagem
+  do cliente só fica gravada);
+* `anexos`: o que a Lily mandou junto (`tipo` `GRAFICO`, `PLANILHA` ou `PAINEL`, `titulo`, `caminho` público e `token`).
 
 Os protocolos de exemplo (`WXN-2026-0001` a `0003`) só aparecem para clientes da empresa de id
 `00000000-0000-0000-0000-000000000001`, a empresa padrão do perfil `dev`. Um telefone já cadastrado em outra empresa
@@ -129,8 +186,12 @@ Os protocolos de exemplo (`WXN-2026-0001` a `0003`) só aparecem para clientes d
 
 ## Limitações conhecidas
 
-* O atendente ainda não responde ao cliente pelo canal: a mensagem do atendente não sai pelo WhatsApp.
-* A base de conhecimento tem só o que o repositório já documenta. Falta o manual da WXN (horários, prazos, preços).
+* A resposta do atendente chega ao cliente pelo Telegram e pelo WhatsApp do Twilio; pelo WhatsApp da Meta ainda não sai.
+* A base de conhecimento usa o que a WXN publica no site e respostas genéricas de suporte. Faltam o manual da WXN e os
+  dados reais (horários, prazos, preços), e os números dos painéis são fictícios até existir a API de verdade.
+* A busca da base compara palavras, não sentidos: uma palavra que não aparece em nenhuma seção não ajuda a achar o
+  trecho (por isso a seção "Não consigo entrar no portal" fala em "entrar", "logar" e "login"). Escreva as seções com as
+  palavras que o cliente usa.
 * O pedido de chamado pendente e a lista de mensagens do WhatsApp já vistas ficam em memória: reiniciar o backend os perde.
 * O limiar 0,7 e o texto do prompt de classificação são pontos de partida. Calibre com mensagens reais em português
   (tarefa IA-07 do backlog).

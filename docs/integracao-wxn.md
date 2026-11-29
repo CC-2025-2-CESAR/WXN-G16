@@ -52,6 +52,25 @@ Protocolos que simulam falhas: `WXN-ERRO-500` responde 500, e `WXN-LENTO` só
 responde depois do atraso configurado (para testar *timeout*). Chamados abertos
 pelo `POST /chamados` passam a existir para consulta até reiniciar o backend.
 
+### Portal do cliente (os painéis da Lily)
+
+Além das demandas, o mock simula o portal do cliente, de onde a Lily tira os
+números dos painéis e planilhas ([`chatbot-lily.md`](chatbot-lily.md#painéis-planilhas-e-links-consultar_dados)).
+Todos pedem o cabeçalho `X-Empresa-Id`, como as demandas:
+
+| Endpoint | O que devolve |
+|---|---|
+| `GET /demandas` | As demandas da empresa (a Lily lista quando o cliente não tem o protocolo) |
+| `GET /portal/servicos` | Os serviços contratados (SaaS, integração com o ERP, nuvem, suporte, notas fiscais, BI) |
+| `GET /portal/indicadores/{codigo}?meses=6` | Um indicador mês a mês: `VENDAS`, `DISPONIBILIDADE` (com a meta de 99,5%), `SINCRONIZACOES`, `NOTAS_FISCAIS`, `CHAMADOS` ou `USUARIOS` |
+| `GET /portal/faturas?meses=6` | As faturas do período, pagas, em aberto ou vencidas |
+
+Os serviços imitam os do site da WXN, mas os números são inventados: saem de
+um sorteio com semente fixa (empresa, assunto e mês), então não mudam ao
+recarregar dentro do mesmo mês. Um código que não existe responde 404
+`INDICADOR_INEXISTENTE`, e o indicador de um serviço que a empresa não contratou
+responde 404 `SERVICO_NAO_CONTRATADO`.
+
 > O identificador da empresa de demonstração do mock deve ser o mesmo da
 > empresa de seed do banco quando a `Empresa` existir (decisão DEC-01 do board
 > do projeto). No perfil `dev` isso já vale: a empresa padrão do chat

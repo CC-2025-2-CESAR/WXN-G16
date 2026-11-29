@@ -32,6 +32,9 @@ Cliente ─WhatsApp─▶ Twilio ──POST /webhook/twilio/whatsapp──▶ co
 - **Saída:** a resposta da Lily sai por uma chamada à API REST do Twilio (`To`, `From`, `Body`, autenticação básica com o
   Account SID e o Auth Token), dividida acima de 1600 caracteres. Não sai pelo corpo da resposta do webhook, porque a Lily pode
   levar segundos (Gemini, API da WXN).
+- **Painéis:** quando a Lily manda um painel, o link vai no fim do texto, e o gráfico e a planilha saem cada um numa
+  mensagem com mídia (`MediaUrl`). O Twilio baixa o arquivo pelo endereço público do backend (o mesmo do webhook), sem
+  login: é o link do painel, que vence em 30 dias ([`chatbot-lily.md`](chatbot-lily.md#painéis-planilhas-e-links-consultar_dados)).
 - **Cliente:** identificado pelo telefone, igual ao WhatsApp da Meta (a Lily guarda só os dígitos, sem o 55 do Brasil). A
   conversa tem origem `WHATSAPP` e o dashboard mostra o selo "WhatsApp".
 - **Atendente:** quando a Lily encaminha, a conversa vai para a fila; o atendente assume e **responde pelo dashboard**, e a
