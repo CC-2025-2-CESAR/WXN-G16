@@ -12,7 +12,7 @@ type Periodo = 'hoje' | '7' | '30' | '90' | 'todos';
 const TAMANHO_PAGINA = 10;
 const ORIGENS: { valor: OrigemConversa; rotulo: string }[] = [
   { valor: 'WHATSAPP', rotulo: 'WhatsApp' },
-  { valor: 'SIMULADOR', rotulo: 'Simulador' },
+  { valor: 'SIMULADOR', rotulo: 'Teste' },
   { valor: 'TELEGRAM', rotulo: 'Telegram' },
 ];
 const fuso = 'America/Sao_Paulo';

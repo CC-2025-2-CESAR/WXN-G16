@@ -5,15 +5,25 @@
 
 /* ---------- Menu lateral ---------- */
 /* Menu lateral um pouco mais largo, para "Fila de conversas" e o menu da central caberem numa linha. Cada largura só
-   vale na sua faixa de tela: abaixo de 1100px quem manda é o trilho de ícones (styles.css) e, no celular, a barra no topo. */
+   vale na sua faixa de tela: abaixo de 1100px quem manda é o trilho de ícones (styles.css) e, no celular, a barra no topo.
+   Nas abas "Em atendimento" e "Histórico" (sem a coluna da conversa) o menu lateral tem a mesma largura, para não pular
+   ao trocar de aba. */
 @media (min-width: 1651px) {
   .app-shell {
     grid-template-columns: 240px minmax(0, 1fr) 390px;
+  }
+  .app-shell.history-open,
+  .app-shell.active-chat-open {
+    grid-template-columns: 240px minmax(0, 1fr);
   }
 }
 @media (min-width: 1351px) and (max-width: 1650px) {
   .app-shell {
     grid-template-columns: 224px minmax(0, 1fr) 344px;
+  }
+  .app-shell.history-open,
+  .app-shell.active-chat-open {
+    grid-template-columns: 224px minmax(0, 1fr);
   }
 }
 @media (min-width: 1251px) and (max-width: 1350px) {
@@ -26,7 +36,15 @@
     grid-template-columns: 212px minmax(0, 1fr);
   }
 }
+@media (min-width: 1101px) and (max-width: 1350px) {
+  .app-shell.history-open,
+  .app-shell.active-chat-open {
+    grid-template-columns: 212px minmax(0, 1fr);
+  }
+}
+/* Acima do conteúdo: o menu da central abre por cima dos cartões, que vêm depois na página. */
 .sidebar {
+  z-index: 30;
   overflow: visible;
 }
 .brand {
@@ -693,11 +711,26 @@ tbody tr:hover .row-open {
   .queue-toolbar .search-field {
     flex-basis: 100%;
   }
+  /* Os quatro filtros dividem a largura, sem rolagem escondida. */
   .filtro-urgencia {
-    flex-wrap: nowrap;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px;
     width: 100%;
-    overflow-x: auto;
-    scrollbar-width: none;
+  }
+  .filtro-urgencia .chip {
+    justify-content: center;
+    gap: 4px;
+    padding: 7px 2px;
+    font-size: 12px;
+  }
+  .filtro-urgencia .chip i {
+    width: 7px;
+    height: 7px;
+  }
+  .filtro-urgencia .chip span {
+    padding: 0 4px;
+    font-size: 11px;
   }
   .icon-button.atualizar {
     position: absolute;
