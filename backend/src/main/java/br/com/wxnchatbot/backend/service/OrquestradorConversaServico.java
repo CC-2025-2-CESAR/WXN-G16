@@ -8,6 +8,7 @@ import br.com.wxnchatbot.backend.chatbot.FiltroDeEntrada;
 import br.com.wxnchatbot.backend.repository.AtendenteRepositorio;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,6 +23,9 @@ import br.com.wxnchatbot.backend.model.Conversa;
 import br.com.wxnchatbot.backend.model.Mensagem;
 import br.com.wxnchatbot.backend.model.StatusConversa;
 import br.com.wxnchatbot.backend.model.TipoRemetente;
+import br.com.wxnchatbot.backend.relatorio.AnexoResumo;
+import br.com.wxnchatbot.backend.relatorio.Relatorio;
+import br.com.wxnchatbot.backend.relatorio.RelatorioServico;
 import br.com.wxnchatbot.backend.repository.ConversaRepositorio;
 
 @Service
@@ -39,16 +43,27 @@ public class OrquestradorConversaServico {
 	private final TicketServico ticketServico;
 	private final AtendenteRepositorio atendenteRepositorio;
 	private final String horarioDeAtendimento;
+	private final RelatorioServico relatorios;
 
+	@Autowired
 	public OrquestradorConversaServico(ConversaRepositorio conversaRepositorio, RoteadorDeIntencao roteador,
 									   TicketServico ticketServico, AtendenteRepositorio atendenteRepositorio,
-									   @Value("${atendimento.horario}") String horarioDeAtendimento) {
+									   @Value("${atendimento.horario}") String horarioDeAtendimento,
+									   RelatorioServico relatorios) {
 		this.conversaRepositorio = conversaRepositorio;
 		this.roteador = roteador;
 		this.ticketServico = ticketServico;
 		this.atendenteRepositorio = atendenteRepositorio;
 		this.horarioDeAtendimento = horarioDeAtendimento == null || horarioDeAtendimento.isBlank() ? HORARIO_PADRAO
 				: horarioDeAtendimento.strip();
+		this.relatorios = relatorios;
+	}
+
+	/** Sem relatórios: a Lily responde só com texto (usado nos testes que não precisam dos painéis). */
+	public OrquestradorConversaServico(ConversaRepositorio conversaRepositorio, RoteadorDeIntencao roteador,
+									   TicketServico ticketServico, AtendenteRepositorio atendenteRepositorio,
+									   String horarioDeAtendimento) {
+		this(conversaRepositorio, roteador, ticketServico, atendenteRepositorio, horarioDeAtendimento, null);
 	}
 
 	/**
@@ -61,6 +76,7 @@ public class OrquestradorConversaServico {
 				.orElseThrow(() -> new RecursoNaoEncontradoException("Conversa", conversaId));
 		conversa.adicionarMensagem(conversa.getCliente(), texto);
 		String resposta = null;
+		List<AnexoResumo> anexos = List.of();
 		if (conversa.getStatus() == StatusConversa.COM_CHATBOT) {
 			Optional<String> barrada = FiltroDeEntrada.barrar(texto);
 			DecisaoDoTurno decisao = barrada.isPresent() ? new Responder(barrada.get()) : decidir(conversa);
@@ -68,13 +84,18 @@ public class OrquestradorConversaServico {
 			if (decisao instanceof Encaminhar && !atendenteRepositorio.existsByDisponivelTrue()) {
 				resposta = SEM_ATENDENTE_DISPONIVEL.formatted(horarioDeAtendimento);
 			}
-			conversa.adicionarMensagem(conversa.getChatbot(), resposta);
+			Mensagem daLily = conversa.adicionarMensagem(conversa.getChatbot(), resposta);
+			if (decisao instanceof Responder responder && responder.relatorio() != null && relatorios != null) {
+				Relatorio relatorio = relatorios.publicar(conversa.getId(), responder.relatorio());
+				daLily.anexarRelatorio(relatorio);
+				anexos = RelatorioServico.anexosDe(relatorio);
+			}
 			if (decisao instanceof Encaminhar encaminhar) {
 				ticketServico.abrir(conversa.getId(), encaminhar.motivo());
 			}
 		}
 		conversaRepositorio.save(conversa);
-		return new ResultadoTurno(resposta, conversa.getStatus());
+		return new ResultadoTurno(resposta, conversa.getStatus(), anexos);
 	}
 
 	/** Pede a decisão ao roteador; se a LLM estiver fora do ar, responde a mensagem padrão em vez de falhar o turno. */

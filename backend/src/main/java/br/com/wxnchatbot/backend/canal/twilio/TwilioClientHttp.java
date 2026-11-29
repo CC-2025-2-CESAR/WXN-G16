@@ -55,11 +55,25 @@ public class TwilioClientHttp implements TwilioClient {
 		}
 	}
 
+	@Override
+	public void enviarMidia(String para, String legenda, String urlDaMidia) {
+		MultiValueMap<String, String> formulario = new LinkedMultiValueMap<>();
+		formulario.add("To", para);
+		formulario.add("From", remetente);
+		formulario.add("Body", legenda == null ? "" : legenda);
+		formulario.add("MediaUrl", urlDaMidia);
+		enviar(formulario);
+	}
+
 	private void enviarParte(String para, String parte) {
 		MultiValueMap<String, String> formulario = new LinkedMultiValueMap<>();
 		formulario.add("To", para);
 		formulario.add("From", remetente);
 		formulario.add("Body", parte);
+		enviar(formulario);
+	}
+
+	private void enviar(MultiValueMap<String, String> formulario) {
 		try {
 			cliente.post()
 					.uri("/2010-04-01/Accounts/{sid}/Messages.json", accountSid)

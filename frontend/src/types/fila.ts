@@ -17,10 +17,22 @@ export interface ConversaNaFila {
   urgencia: NivelUrgencia;
 }
 
+/**
+ * Um anexo que a Lily mandou junto com a mensagem: a imagem do gráfico, a planilha (.xlsx) ou o link do painel na web.
+ * `caminho` é um arquivo da API (/api/publico/...) ou, no PAINEL, a rota do painel (#/r/...).
+ */
+export interface Anexo {
+  tipo: 'GRAFICO' | 'PLANILHA' | 'PAINEL';
+  titulo: string;
+  caminho: string;
+  token: string;
+}
+
 export interface MensagemResumo {
   tipoRemetente: TipoRemetente;
   conteudo: string;
   enviadaEm: string;
+  anexos?: Anexo[];
 }
 
 /**

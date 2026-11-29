@@ -32,10 +32,9 @@ enviada a um cliente real. A sessão e os atendimentos de exemplo ficam no
 API real em `VITE_API_URL`. A tela não permite escolher a identidade de outro
 funcionário.
 
-No modo `?demo=1`, o simulador de WhatsApp responde com mensagens locais e
-permite encaminhar uma conversa nova para a fila da prévia. Essas respostas não
-usam a Lily real nem chegam ao WhatsApp. Sem `?demo=1`, o simulador conversa
-com a API do backend e requer uma sessão real de funcionário.
+O simulador de WhatsApp (`#/simulador`) saiu do painel. Para conversar com a
+Lily de verdade, use o Telegram, o WhatsApp do Twilio ou a API de chat: veja
+[`docs/simulador-chat.md`](../docs/simulador-chat.md).
 
 ## Tela de atendimento
 
@@ -54,7 +53,8 @@ que precisa estar no ar e com o CORS liberado para a origem do Vite.
 | Encerrar uma conversa assumida, com resumo opcional | `POST /api/conversas/{conversaId}/encerrar` |
 | Consultar conversas encerradas, com busca, filtros e paginação | `GET /api/historico` |
 | Ler uma conversa encerrada e suas mensagens | `GET /api/historico/{conversaId}` |
-| Mostrar o status do backend na lateral | `GET /api/health` |
+| Mostrar o status do backend no menu da central | `GET /api/health` |
+| Abrir um painel enviado pela Lily (`#/r/{token}`, sem login) | `GET /api/publico/relatorios/{token}` |
 
 Quando o servidor recusa uma operação, a tela mostra o campo `detail` da
 resposta de erro (RFC 9457) e recarrega a fila. Se a conversa aberta já saiu da
@@ -63,13 +63,16 @@ fila (404 ou 409), o painel avisa e a fila é recarregada.
 - **Acesso da equipe**: o backend cria uma sessão que vai no cabeçalho
   `X-Auth-Token` (sem cookie, por isso funciona também no Safari e no iPhone) e
   protege os pedidos com CSRF. Veja [como provisionar contas](../docs/autenticacao-atendentes.md).
-- **Em atendimento**: o menu lateral abre as conversas atribuídas ao funcionário
+- **Fila de conversas**: uma página com as abas Aguardando, Em atendimento e
+  Histórico (teclas `1`, `2` e `3`), indicadores clicáveis no topo e filtro por
+  urgência. Detalhes em [`docs/ui-fila-atendimento.md`](../docs/ui-fila-atendimento.md).
+- **Em atendimento**: a aba abre as conversas atribuídas ao funcionário
   autenticado. A lista é recuperada do servidor após recarregar. Ao selecionar
   um cliente, abre-se uma área de conversa no centro da tela, com histórico,
   respostas e acesso às outras conversas do atendente.
 - **Entrega da resposta**: a API informa se a mensagem chegou ao canal do
   cliente. Se ela foi apenas salva no histórico, a tela mostra um aviso.
-- **Histórico**: o menu lateral reúne conversas encerradas. É possível buscar
+- **Histórico**: a aba reúne as conversas encerradas. É possível buscar
   por cliente, telefone, assunto, resumo e texto das mensagens; filtrar por
   período, atendente e canal; e abrir o atendimento completo em leitura. A
   tecla `/` foca a busca. O resumo opcional escrito ao encerrar também aparece
@@ -84,4 +87,5 @@ fila (404 ou 409), o painel avisa e a fila é recarregada.
 | `types/` | tipos fiéis ao contrato da API |
 | `hooks/` | fila, detalhe da conversa, atendentes, status do backend e atualização automática |
 | `dashboard/` | componentes e estilos da tela |
-| `components/` | `StatusBadge` |
+| `relatorio/` | página pública dos painéis enviados pela Lily (`#/r/{token}`) |
+| `components/` | `StatusBadge` e `SeloDeOrigem` |

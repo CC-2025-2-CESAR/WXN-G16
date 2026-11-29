@@ -14,13 +14,16 @@ type Props = {
   fila: ConversaNaFila[] | null;
   atendimento: EmAtendimento[];
   aba: Aba;
-  onAba: (aba: Aba) => void;
   selectedId: string | null;
   onSelect: (id: string) => void;
   erro: string | null;
   carregando: boolean;
   agora: number;
   onRefresh: () => void;
+  urgencia: NivelUrgencia | null;
+  onUrgencia: (urgencia: NivelUrgencia | null) => void;
+  ordenarPorEspera: boolean;
+  onOrdenarPorEspera: () => void;
 };
 type Linha = {
   id: string;
@@ -29,15 +32,21 @@ type Linha = {
   origem: OrigemConversa;
   motivo: string;
   status: "waiting" | "active";
+  urgencia: NivelUrgencia | null;
   rotulo: string;
   tempo: string;
   atendente: string | null;
 };
 const PAGE_SIZE = 6;
+const URGENCIAS: Array<{ valor: NivelUrgencia; rotulo: string }> = [
+  { valor: "ALTA", rotulo: "Alta" },
+  { valor: "MEDIA", rotulo: "Média" },
+  { valor: "BAIXA", rotulo: "Baixa" },
+];
 const ROTULO_DA_URGENCIA: Record<NivelUrgencia, string> = {
-  ALTA: "urgência alta",
-  MEDIA: "urgência média",
-  BAIXA: "urgência baixa",
+  ALTA: "Urgência alta",
+  MEDIA: "Urgência média",
+  BAIXA: "Urgência baixa",
 };
 const normalize = (value: string) =>
   value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
@@ -47,6 +56,7 @@ function estadoVazio(
   erro: string | null,
   total: number,
   search: string,
+  urgencia: NivelUrgencia | null,
 ): { icon: IconName; title: string; text: string } | null {
   if (aba === "fila" && fila === null)
     return erro
@@ -63,11 +73,17 @@ function estadoVazio(
       title: "Nenhuma conversa encontrada",
       text: "Tente outro nome, telefone ou motivo.",
     };
+  if (aba === "fila" && urgencia)
+    return {
+      icon: "inbox",
+      title: `Nenhuma conversa de ${ROTULO_DA_URGENCIA[urgencia].toLowerCase()}`,
+      text: "Escolha outra urgência ou veja todas.",
+    };
   if (aba === "fila")
     return {
       icon: "inbox",
       title: "Nenhuma conversa aguardando atendimento",
-      text: "Quando um cliente pedir atendimento humano, ele aparece aqui.",
+      text: "Quando a Lily encaminhar um cliente, ele aparece aqui.",
     };
   return {
     icon: "users",
@@ -79,13 +95,16 @@ export function ConversationTable({
   fila,
   atendimento,
   aba,
-  onAba,
   selectedId,
   onSelect,
   erro,
   carregando,
   agora,
   onRefresh,
+  urgencia,
+  onUrgencia,
+  ordenarPorEspera,
+  onOrdenarPorEspera,
 }: Props) {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
@@ -117,7 +136,11 @@ export function ConversationTable({
     normalize(
       `${c.clienteNome} ${c.clienteTelefone} ${formatarTelefone(c.clienteTelefone)} ${c.motivo}`,
     ).includes(normalize(search));
-  const aguardando = (fila ?? []).filter(bate);
+  const naBusca = (fila ?? []).filter(bate);
+  const contagem = (valor: NivelUrgencia) => naBusca.filter((c) => c.urgencia === valor).length;
+  const aguardando = naBusca
+    .filter((c) => !urgencia || c.urgencia === urgencia)
+    .sort((a, b) => (ordenarPorEspera ? Date.parse(a.abertoEm) - Date.parse(b.abertoEm) : 0));
   const ativas = atendimento.filter((a) => bate(a.detalhe));
   const linhas: Linha[] =
     aba === "fila"
@@ -128,7 +151,8 @@ export function ConversationTable({
           origem: c.origem,
           motivo: c.motivo,
           status: "waiting",
-          rotulo: `${c.posicao}º na fila · ${ROTULO_DA_URGENCIA[c.urgencia]}`,
+          urgencia: c.urgencia,
+          rotulo: `${c.posicao}º na fila`,
           tempo: `Aguardando há ${esperaDesde(c.abertoEm, agora)}`,
           atendente: null,
         }))
@@ -139,6 +163,7 @@ export function ConversationTable({
           origem: a.detalhe.origem,
           motivo: a.detalhe.motivo,
           status: "active",
+          urgencia: null,
           rotulo: "Em atendimento",
           tempo: a.assumidaEm ? `Assumida às ${hora(a.assumidaEm)}` : "Em atendimento",
           atendente: a.atendente.nome,
@@ -149,53 +174,11 @@ export function ConversationTable({
     (currentPage - 1) * PAGE_SIZE,
     currentPage * PAGE_SIZE,
   );
-  const tabs: Array<[Aba, string, number]> = [
-    ["fila", "Aguardando", aguardando.length],
-    ["atendimento", "Em atendimento", ativas.length],
-  ];
-  const vazio = estadoVazio(aba, fila, erro, linhas.length, search);
+  const vazio = estadoVazio(aba, fila, erro, linhas.length, search, urgencia);
 
   return (
-    <section className="queue-panel" aria-label="Fila de atendimento">
+    <section className="queue-panel" aria-label={aba === "fila" ? "Conversas aguardando" : "Suas conversas em atendimento"}>
       <div className="queue-toolbar">
-        <div className="queue-title">
-          <h2>
-            {aba === "fila"
-              ? "Conversas aguardando"
-              : "Em atendimento"}{" "}
-            <span>{linhas.length}</span>
-          </h2>
-          <p>
-            {aba === "fila"
-              ? "Mais urgentes primeiro; entre iguais, quem pediu antes aparece primeiro."
-              : "Continue as conversas assumidas por você, mesmo após atualizar a página."}
-          </p>
-        </div>
-        <button
-          className="button secondary small"
-          onClick={onRefresh}
-          disabled={carregando}
-        >
-          <Icon name="refresh" />
-          {aba === "fila" ? "Atualizar fila" : "Atualizar conversas"}
-        </button>
-      </div>
-      {erro && (
-        <div className="error-banner" role="alert">
-          <span>
-            {erro}
-            {fila && " Exibindo a última atualização."}
-          </span>
-          <button
-            className="text-button"
-            onClick={onRefresh}
-            disabled={carregando}
-          >
-            Tentar novamente
-          </button>
-        </div>
-      )}
-      <div className="filters">
         <label className="search-field">
           <Icon name="search" />
           <input
@@ -211,23 +194,70 @@ export function ConversationTable({
           />
           <kbd>/</kbd>
         </label>
+        {aba === "fila" && (
+          <div className="filtro-urgencia" role="group" aria-label="Filtrar por urgência">
+            <button
+              type="button"
+              className={`chip ${urgencia === null ? "ativo" : ""}`}
+              aria-pressed={urgencia === null}
+              onClick={() => { onUrgencia(null); setPage(1); }}
+            >
+              Todas <span>{naBusca.length}</span>
+            </button>
+            {URGENCIAS.map((u) => (
+              <button
+                key={u.valor}
+                type="button"
+                className={`chip chip-${u.valor.toLowerCase()} ${urgencia === u.valor ? "ativo" : ""}`}
+                aria-pressed={urgencia === u.valor}
+                onClick={() => { onUrgencia(urgencia === u.valor ? null : u.valor); setPage(1); }}
+                title={`Mostrar só as conversas de urgência ${u.rotulo.toLowerCase()}`}
+              >
+                <i aria-hidden="true" />
+                {u.rotulo} <span>{contagem(u.valor)}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        <button
+          className="icon-button atualizar"
+          onClick={onRefresh}
+          disabled={carregando}
+          aria-label={aba === "fila" ? "Atualizar a fila" : "Atualizar as conversas"}
+          title="Atualizar"
+        >
+          <Icon name="refresh" />
+        </button>
       </div>
-      <div className="status-tabs" aria-label="Lista de conversas">
-        {tabs.map(([value, label, total]) => (
+      <p className="queue-ordem">
+        {aba === "fila" ? (
+          ordenarPorEspera ? (
+            <>
+              Ordenada por tempo de espera: quem espera há mais tempo aparece primeiro.
+              <button type="button" className="text-button" onClick={onOrdenarPorEspera}>Voltar à ordem por urgência</button>
+            </>
+          ) : (
+            "Mais urgentes primeiro; entre iguais, quem pediu antes aparece primeiro."
+          )
+        ) : (
+          "Continue as conversas assumidas por você, mesmo depois de atualizar a página."
+        )}
+      </p>
+      {erro && (
+        <div className="error-banner" role="alert">
+          <span>
+            {erro}
+            {fila && " Exibindo a última atualização."}
+          </span>
           <button
-            key={value}
-            aria-pressed={aba === value}
-            className={`status-tab ${aba === value ? "active" : ""}`}
-            onClick={() => {
-              onAba(value);
-              setPage(1);
-            }}
+            className="text-button"
+            onClick={onRefresh}
+            disabled={carregando}
           >
-            {label}
-            <span>{total}</span>
+            Tentar novamente
           </button>
-        ))}
-      </div>
+        </div>
+      )}
       <div className="table-scroll">
         <table>
           <thead>
@@ -241,11 +271,12 @@ export function ConversationTable({
               </th>
             </tr>
           </thead>
-          <tbody>
-            {visible.map((c) => (
+          <tbody key={`${aba}-${urgencia}-${ordenarPorEspera}-${currentPage}`}>
+            {visible.map((c, i) => (
               <tr
                 key={c.id}
-                className={selectedId === c.id ? "selected" : ""}
+                className={`linha-animada ${selectedId === c.id ? "selected" : ""}`}
+                style={{ ["--i" as string]: i }}
                 onClick={() => onSelect(c.id)}
               >
                 <td>
@@ -259,7 +290,14 @@ export function ConversationTable({
                   </div>
                 </td>
                 <td>
-                  <span className={`badge ${c.status}`}>{c.rotulo}</span>
+                  <div className="status-cell">
+                    <span className={`badge ${c.status}`}>{c.rotulo}</span>
+                    {c.urgencia && (
+                      <span className={`urgencia urgencia-${c.urgencia.toLowerCase()}`}>
+                        {ROTULO_DA_URGENCIA[c.urgencia]}
+                      </span>
+                    )}
+                  </div>
                 </td>
                 <td>
                   <span className="message-preview" title={c.motivo}>
@@ -296,6 +334,11 @@ export function ConversationTable({
           {search && (
             <button className="button secondary" onClick={() => setSearch("")}>
               Limpar busca
+            </button>
+          )}
+          {!search && aba === "fila" && urgencia && (
+            <button className="button secondary" onClick={() => onUrgencia(null)}>
+              Ver todas
             </button>
           )}
         </div>

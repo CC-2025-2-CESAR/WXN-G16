@@ -3,23 +3,19 @@
 Fundação técnica do projeto de atendimento automatizado (chatbot / agente de
 IA) para a **WXN Tecnologia** — Projeto 3, Computação, CESAR School.
 
-> **Situação atual (10/11/2026):** o ambiente de desenvolvimento e de deploy
-> está pronto e **no ar no Azure**. O backend já tem o modelo de dados com
-> migrations (Flyway), a fila de conversas com a API REST dela, o classificador
-> de urgência, o `TicketServico` (abre o ticket com urgência e resumo, ainda sem
-> endpoint), o mock da API da WXN, as ferramentas do chatbot e a **Lily**: a API
-> de chat (`POST /api/chat/mensagens`), o roteador que decide o que fazer com
-> cada mensagem (consultar uma demanda, abrir um chamado com confirmação,
-> responder uma dúvida, passar para um atendente), a integração com a Gemini e o
-> canais do **Telegram** (o que dá para usar de verdade hoje) e do WhatsApp (os
-> dois desligados por padrão). O frontend tem o dashboard de atendimento (fila,
-> assumir, responder ao cliente e encerrar, com um selo que diz se a conversa é
-> de demonstração, de teste ou de um cliente real) e o **simulador de WhatsApp**
-> para conversar com a Lily. A resposta do atendente já chega ao cliente pelo
-> Telegram. O que ainda **não existe** é a autenticação, a resposta do atendente
-> no WhatsApp e no simulador e o WhatsApp de verdade: o número de teste da Meta
-> não entrega para celular do Brasil ([`docs/whatsapp.md`](docs/whatsapp.md)). Veja
-> [Próximos passos](#próximos-passos).
+> **Situação atual (28/11/2026):** **no ar no Azure**. Os atendentes entram no
+> painel com e-mail e senha e atendem a **fila de conversas** (Aguardando, Em
+> atendimento e Histórico), com os casos mais urgentes primeiro e filtro por
+> urgência. A **Lily** atende pelo **Telegram** (e pelo WhatsApp do **Twilio**,
+> pronto no código e esperando a conta do grupo): consulta demandas, abre
+> chamados com confirmação, tira dúvidas com a base de conhecimento (um RAG
+> simples, por palavras) e manda **painéis, planilhas e links** com os números da
+> empresa do cliente, hoje de uma API simulada da WXN. O atendente humano é o
+> último recurso: a Lily tenta resolver antes e encaminha quem insiste ou relata
+> algo grave. A resposta do atendente chega ao cliente pelo Telegram e pelo
+> Twilio. Ainda **não existem** a API de verdade da WXN e o WhatsApp oficial da
+> Meta (o número de teste dela não entrega para celular do Brasil,
+> [`docs/whatsapp.md`](docs/whatsapp.md)). Veja [Próximos passos](#próximos-passos).
 
 ## Sobre o projeto
 
@@ -55,11 +51,12 @@ O que **já existe** de ponta a ponta, inclusive no ar no Azure, é o caminho
 `Dashboard React → REST API → Spring Boot → PostgreSQL`: o dashboard lista a
 fila de conversas que aguardam um atendente, abre cada uma, assume e encerra
 (ver [`docs/ui-fila-atendimento.md`](docs/ui-fila-atendimento.md)). Existe
-também o caminho da conversa: `Simulador (ou WhatsApp) → API de chat → Lily →
-ferramentas → API da WXN (hoje um mock)`, com a Gemini escolhendo a intenção de
-cada mensagem e escrevendo as respostas, e o código decidindo as ações e
-trazendo os dados (ver [`docs/chatbot-lily.md`](docs/chatbot-lily.md)). Ainda
-são só arquitetura planejada o `RAG`, o MCP e a autenticação.
+também o caminho da conversa: `Telegram ou WhatsApp → Lily → ferramentas → API
+da WXN (hoje um mock)`, com a Gemini escolhendo a intenção de cada mensagem e
+escrevendo as respostas, e o código decidindo as ações e trazendo os dados (ver
+[`docs/chatbot-lily.md`](docs/chatbot-lily.md)). O `RAG` é uma busca por
+palavras (BM25) na base de conhecimento de `backend/src/main/resources/conhecimento`;
+o MCP ainda é só plano.
 
 ## Tecnologias
 
@@ -243,9 +240,10 @@ ela aparece na fila do dashboard.
   pequena: quando ela acaba, a Lily volta aos textos prontos. No Windows, um
   antivírus que intercepta o TLS pode exigir
   `JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStoreType=Windows-ROOT`.
-- **Pelo navegador**, o simulador de WhatsApp (`http://localhost:5173/#/simulador`,
-  com o frontend rodando) faz o mesmo numa tela de conversa:
-  [`docs/simulador-chat.md`](docs/simulador-chat.md).
+- **Sem celular**, a API de chat (`POST /api/chat/mensagens`, com o login de um
+  atendente) recebe mensagens como se viessem de um cliente:
+  [`docs/simulador-chat.md`](docs/simulador-chat.md). O simulador do navegador
+  (`#/simulador`) saiu do painel.
 - **Telegram:** um bot do Telegram conversa com a Lily (grátis, sem empresa
   verificada, funciona no Brasil). Vem desligado; criar o bot, testar na máquina e
   ligar no Azure estão em [`docs/telegram.md`](docs/telegram.md).
@@ -276,12 +274,13 @@ npm install
 npm run dev
 ```
 
-Abra `http://localhost:5173`. O dashboard mostra a fila de conversas que
-aguardam um atendente e deixa abrir, assumir e encerrar cada uma, com o
-backend (passo anterior) rodando; com o perfil `demo` há conversas de
-exemplo, cada uma com um selo (Demonstração, Simulador, WhatsApp ou Telegram) que diz de
-onde veio. A lateral indica "Backend conectado" ou "Backend indisponível". Para
-conversar com a Lily, abra `http://localhost:5173/#/simulador`.
+Abra `http://localhost:5173`. O painel mostra a fila de conversas (Aguardando,
+Em atendimento e Histórico) e deixa abrir, assumir, responder e encerrar cada
+uma, com o backend (passo anterior) rodando; com o perfil `demo` há conversas de
+exemplo com urgências diferentes, cada uma com um selo (Demonstração, Teste,
+WhatsApp ou Telegram) que diz de onde veio. O ponto ao lado de "WXN Tecnologia"
+mostra se o backend está no ar. Para conversar com a Lily, use o Telegram ou a
+API de chat ([`docs/simulador-chat.md`](docs/simulador-chat.md)).
 
 ## Variáveis de ambiente
 
@@ -340,7 +339,7 @@ WXN-G16/
 │   └── src/
 │       ├── components/      StatusBadge e SeloDeOrigem
 │       ├── dashboard/        Tela da fila de atendimento
-│       ├── simulador/        Simulador de WhatsApp (/#/simulador)
+│       ├── relatorio/        Página pública dos painéis enviados pela Lily (/#/r/<token>)
 │       ├── services/         api.ts (chamadas HTTP ao backend)
 │       ├── hooks/             Fila, detalhe da conversa, atendentes e status do backend
 │       └── types/             Tipos da API (fila, health)
@@ -362,7 +361,7 @@ WXN-G16/
 │   ├── telegram.md            Bot do Telegram: criar, testar na máquina (polling) e ligar no Azure (webhook)
 │   ├── twilio-whatsapp.md     WhatsApp pelo Twilio (sandbox): como funciona, limites, variáveis e passo a passo
 │   ├── ui-fila-atendimento.md  Tela da fila: como subir com dados de demonstração
-│   ├── simulador-chat.md      Simulador de WhatsApp: conversar com a Lily sem a Meta
+│   ├── simulador-chat.md      Testar a Lily sem WhatsApp (Telegram, Twilio ou a API de chat)
 │   └── status-e-roadmap.md    Diagnóstico do projeto, riscos, escopo do
 │                               PoC do SR2 e roadmap até lá
 ├── .env.example
@@ -434,10 +433,9 @@ publicar. Em produção o backend usa `SPRING_PROFILES_ACTIVE=prod` e o endereç
 direto do Neon, sem `-pooler`. Detalhes, decisões, configuração e como
 reproduzir em [`docs/deploy.md`](docs/deploy.md).
 
-A API de chat não tem autenticação e vem desligada em `prod`; com
-`SPRING_PROFILES_ACTIVE=prod,demo` ela liga, então o simulador funciona no site
-(use só em apresentações). Sem `CHATBOT_LLM=gemini` e a chave no App Service, a
-Lily responde com a versão fake.
+A API de chat exige o login de um atendente e vem desligada em `prod`; com
+`SPRING_PROFILES_ACTIVE=prod,demo` ela liga (use só em apresentações). Sem
+`CHATBOT_LLM=gemini` e a chave no App Service, a Lily responde com a versão fake.
 
 No plano gratuito o backend "dorme" quando fica parado: o primeiro acesso leva
 uns 30 segundos. Antes de uma demonstração, abra o `/api/health` e espere
@@ -456,9 +454,9 @@ nesta ordem aproximada:
    dashboard assume e encerra *conversas*; falta o mesmo para o *ticket*, com
    erro 409 se ele já estiver finalizado, o caso de nenhum atendente disponível
    e o evento de domínio ao criar o ticket.
-2. **Resposta do atendente ao cliente** — já chega ao cliente pelo Telegram
-   (campo de resposta no dashboard). Falta o mesmo no WhatsApp e no simulador:
-   hoje a mensagem fica gravada, mas não sai.
+2. **Resposta do atendente ao cliente** — já chega ao cliente pelo Telegram e
+   pelo WhatsApp do Twilio (campo de resposta no painel). Falta o WhatsApp
+   oficial da Meta (item 7).
 3. **Identificar o cliente e a empresa** — o CNPJ da empresa já pode ser
    guardado, mas falta o desenho seguro: a empresa de um atendimento não pode
    vir do que o cliente digita no chat (alinhar com o Marcus; o #86 do Gabriel
@@ -466,11 +464,12 @@ nesta ordem aproximada:
 4. **IA** — calibrar a Lily com mensagens reais em português (IA-07), medir a
    latência e confirmar o modelo e a cota (decisão D5, com a Groq de reserva;
    ver `docs/spike-llm.md`), e os filtros de entrada e saída.
-5. **Frontend** — testes automáticos (FE-09), login do painel (FE-08) e o
-   histórico de conversas.
-6. **Autenticação** mínima nas rotas do painel e na API de chat.
+5. **Frontend** — testes automáticos (FE-09).
+6. **Contas dos atendentes** — hoje cada conta é criada por variável de
+   ambiente; faltam uma tela de administração e a redefinição de senha.
 7. **WhatsApp real** — depende de uma conta da Meta com número brasileiro e
    empresa verificada (a da WXN, num produto de verdade); fora da PoC. Enquanto
    isso, o canal real que funciona é o Telegram.
-8. **Depois da PoC** — RAG (base de conhecimento), MCP e e-mail de confirmação
-   com SMTP real.
+8. **Depois da PoC** — a API de verdade da WXN no lugar do mock (demandas e
+   painéis), busca por significado (embeddings) na base de conhecimento, MCP e
+   e-mail de confirmação com SMTP real.

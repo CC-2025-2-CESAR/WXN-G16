@@ -9,6 +9,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,6 +24,7 @@ import br.com.wxnchatbot.backend.model.Atendente;
 import br.com.wxnchatbot.backend.model.Cliente;
 import br.com.wxnchatbot.backend.model.Conversa;
 import br.com.wxnchatbot.backend.model.Empresa;
+import br.com.wxnchatbot.backend.model.NivelUrgencia;
 import br.com.wxnchatbot.backend.model.OrigemConversa;
 import br.com.wxnchatbot.backend.model.StatusConversa;
 import br.com.wxnchatbot.backend.model.StatusTicket;
@@ -28,6 +32,7 @@ import br.com.wxnchatbot.backend.model.TipoRemetente;
 import br.com.wxnchatbot.backend.service.ConversaNaFila;
 import br.com.wxnchatbot.backend.service.DetalheConversaFila;
 import br.com.wxnchatbot.backend.service.FilaConversasServico;
+import br.com.wxnchatbot.backend.service.TicketServico;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 
@@ -37,6 +42,9 @@ class DadosDeDemonstracaoIntegracaoTest {
 
 	@Autowired
 	private FilaConversasServico fila;
+
+	@Autowired
+	private TicketServico tickets;
 
 	@Autowired
 	private ApplicationContext contexto;
@@ -56,7 +64,11 @@ class DadosDeDemonstracaoIntegracaoTest {
 		consultar("select e from Empresa e where e.nome = :nome", Empresa.class).forEach(em::remove);
 		em.flush();
 		em.clear();
-		demonstracao = new DadosDeDemonstracao(em, fila);
+		demonstracao = new DadosDeDemonstracao(em, fila, tickets);
+	}
+
+	private List<ConversaNaFila> filaDaDemonstracao() {
+		return fila.visualizarFila().stream().filter(item -> item.clienteTelefone().startsWith("8199999010")).toList();
 	}
 
 	private <T> List<T> consultar(String jpql, Class<T> tipo) {
@@ -100,13 +112,13 @@ class DadosDeDemonstracaoIntegracaoTest {
 	void conversasNaFilaTemInstantesDiferentesMotivoEMensagensEmOrdem() {
 		criar();
 
-		List<ConversaNaFila> naFila = fila.visualizarFila().stream()
-				.filter(item -> item.clienteTelefone().startsWith("8199999010")).toList();
+		List<ConversaNaFila> naFila = filaDaDemonstracao();
 
 		assertEquals(7, naFila.size());
 		assertEquals(7, naFila.stream().map(ConversaNaFila::abertoEm).distinct().count());
-		assertEquals(naFila.stream().map(ConversaNaFila::abertoEm).sorted().toList(),
-				naFila.stream().map(ConversaNaFila::abertoEm).toList());
+		// A fila vem da mais urgente para a menos urgente e, dentro de cada urgência, de quem espera há mais tempo.
+		assertEquals(naFila.stream().sorted(Comparator.comparing(ConversaNaFila::urgencia).reversed()
+				.thenComparing(ConversaNaFila::abertoEm)).toList(), naFila);
 		assertTrue(naFila.stream().allMatch(item -> item.motivo() != null && !item.motivo().isBlank()));
 		assertEquals("Marcos Albuquerque", naFila.get(0).clienteNome());
 		for (ConversaNaFila item : naFila) {
@@ -119,6 +131,21 @@ class DadosDeDemonstracaoIntegracaoTest {
 			assertTrue(mensagens.get(mensagens.size() - 1).enviadaEm().isBefore(item.abertoEm()));
 			assertTrue(mensagens.stream().anyMatch(m -> m.tipoRemetente() == TipoRemetente.CLIENTE));
 		}
+	}
+
+	@Test
+	void aUrgenciaDaFilaSaiDasMensagensDoClienteComoNoFluxoReal() {
+		criar();
+
+		Map<String, NivelUrgencia> urgencias = filaDaDemonstracao().stream()
+				.collect(Collectors.toMap(ConversaNaFila::clienteNome, ConversaNaFila::urgencia));
+
+		assertEquals(NivelUrgencia.ALTA, urgencias.get("Marcos Albuquerque"));
+		assertEquals(NivelUrgencia.ALTA, urgencias.get("Roberto Carvalho"));
+		assertEquals(NivelUrgencia.MEDIA, urgencias.get("Diego Barros"));
+		assertEquals(NivelUrgencia.MEDIA, urgencias.get("Patrícia Santana"));
+		assertEquals(Map.of(NivelUrgencia.ALTA, 2L, NivelUrgencia.MEDIA, 2L, NivelUrgencia.BAIXA, 3L),
+				urgencias.values().stream().collect(Collectors.groupingBy(Function.identity(), Collectors.counting())));
 	}
 
 	@Test

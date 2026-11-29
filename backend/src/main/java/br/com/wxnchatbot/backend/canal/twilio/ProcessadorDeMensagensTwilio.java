@@ -1,5 +1,7 @@
 package br.com.wxnchatbot.backend.canal.twilio;
 
+import java.net.URI;
+import java.util.Optional;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -11,6 +13,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import br.com.wxnchatbot.backend.model.OrigemConversa;
+import br.com.wxnchatbot.backend.relatorio.AnexoResumo;
+import br.com.wxnchatbot.backend.relatorio.RelatorioServico;
 import br.com.wxnchatbot.backend.service.ChatServico;
 import br.com.wxnchatbot.backend.service.RecursoNaoEncontradoException;
 import br.com.wxnchatbot.backend.service.RespostaChat;
@@ -34,17 +38,27 @@ public class ProcessadorDeMensagensTwilio {
 
 	private final ChatServico chat;
 	private final TwilioClient twilio;
+	private final RelatorioServico relatorios;
+	private final String enderecoPublico;
 	private final Executor executor;
 	private final MensagensVistas vistas = new MensagensVistas(MENSAGENS_LEMBRADAS);
 
 	@Autowired
-	public ProcessadorDeMensagensTwilio(ChatServico chat, TwilioClient twilio) {
-		this(chat, twilio, Executors.newVirtualThreadPerTaskExecutor());
+	public ProcessadorDeMensagensTwilio(ChatServico chat, TwilioClient twilio, RelatorioServico relatorios,
+			TwilioProperties propriedades) {
+		this(chat, twilio, relatorios, propriedades, Executors.newVirtualThreadPerTaskExecutor());
 	}
 
 	ProcessadorDeMensagensTwilio(ChatServico chat, TwilioClient twilio, Executor executor) {
+		this(chat, twilio, null, null, executor);
+	}
+
+	ProcessadorDeMensagensTwilio(ChatServico chat, TwilioClient twilio, RelatorioServico relatorios, TwilioProperties propriedades,
+			Executor executor) {
 		this.chat = chat;
 		this.twilio = twilio;
+		this.relatorios = relatorios;
+		this.enderecoPublico = enderecoPublico(propriedades);
 		this.executor = executor;
 	}
 
@@ -68,7 +82,7 @@ public class ProcessadorDeMensagensTwilio {
 			RespostaChat resposta = chat.receber(OrigemConversa.WHATSAPP, mensagem.telefone(), mensagem.nome(),
 					mensagem.texto());
 			if (resposta.resposta() != null) {
-				twilio.enviarTexto(mensagem.de(), resposta.resposta());
+				responder(mensagem, resposta);
 			}
 		} catch (RecursoNaoEncontradoException e) {
 			avisar(mensagem, SEM_CADASTRO);
@@ -76,6 +90,48 @@ public class ProcessadorDeMensagensTwilio {
 			log.error("Falha ao atender a mensagem {} do Twilio", mensagem.id(), e);
 			avisar(mensagem, FALHA);
 		}
+	}
+
+	/**
+	 * Manda a resposta da Lily com o link do painel no fim (o WhatsApp não tem botão no sandbox) e, depois, a imagem do
+	 * gráfico e a planilha como mídia: o Twilio busca os arquivos no link público do relatório, no endereço do backend.
+	 * Um anexo que falha não apaga a resposta, que já foi.
+	 */
+	private void responder(MensagemDoTwilio mensagem, RespostaChat resposta) {
+		String texto = resposta.resposta();
+		Optional<String> painel = relatorios == null ? Optional.empty()
+				: resposta.anexos().stream().filter(a -> a.tipo().equals("PAINEL")).findFirst()
+						.flatMap(a -> relatorios.urlDoPainel(a.token()));
+		if (painel.isPresent()) {
+			texto += "\n\nPainel completo: " + painel.get();
+		}
+		twilio.enviarTexto(mensagem.de(), texto);
+		if (enderecoPublico == null) {
+			return;
+		}
+		for (AnexoResumo anexo : resposta.anexos()) {
+			if (!anexo.tipo().equals("GRAFICO") && !anexo.tipo().equals("PLANILHA")) {
+				continue;
+			}
+			try {
+				twilio.enviarMidia(mensagem.de(), anexo.tipo().equals("GRAFICO") ? anexo.titulo() : "Planilha: " + anexo.titulo(),
+						enderecoPublico + anexo.caminho());
+			} catch (RuntimeException e) {
+				log.warn("Não foi possível mandar o anexo {} pelo Twilio: {}", anexo.tipo(), e.getMessage());
+			}
+		}
+	}
+
+	/** O começo da URL do webhook (https://servidor): é onde o Twilio acha os anexos públicos dos relatórios. */
+	static String enderecoPublico(TwilioProperties propriedades) {
+		if (propriedades == null || propriedades.urlDoWebhook() == null || propriedades.urlDoWebhook().isBlank()) {
+			return null;
+		}
+		URI webhook = URI.create(propriedades.urlDoWebhook().strip());
+		if (!"https".equalsIgnoreCase(webhook.getScheme()) || webhook.getHost() == null) {
+			return null;
+		}
+		return "https://" + webhook.getRawAuthority();
 	}
 
 	private void avisar(MensagemDoTwilio mensagem, String texto) {

@@ -62,6 +62,30 @@ const paths = {
   check: <path d="m5 12 4 4L19 6" />,
   send: <path d="M21 3 10 14M21 3l-6.5 18-4.5-7-7-4.5Z" />,
   "sign-out": <><path d="M9 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M13 7l5 5-5 5M8 12h10" /></>,
+  "chevron-down": <path d="m6 9 6 6 6-6" />,
+  "arrow-up-right": <path d="M7 17 17 7M8 7h9v9" />,
+  keyboard: (
+    <>
+      <rect x="3" y="6" width="18" height="12" rx="2" />
+      <path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10" />
+    </>
+  ),
+  chart: <path d="M4 20V10M10 20V4M16 20v-7M21 20H3" />,
+  file: (
+    <>
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" />
+      <path d="M14 3v5h5M9 13h6M9 17h6M12 11v8" />
+    </>
+  ),
+  external: <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />,
+  download: <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />,
+  sort: <path d="M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4" />,
+  user: (
+    <>
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4 21a8 8 0 0 1 16 0" />
+    </>
+  ),
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof paths;

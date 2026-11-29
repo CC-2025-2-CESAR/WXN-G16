@@ -3,6 +3,7 @@ package br.com.wxnchatbot.backend.chatbot;
 import java.util.List;
 import java.util.Optional;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import br.com.wxnchatbot.backend.llm.MensagemLlm;
@@ -26,9 +27,16 @@ public class ClassificadorPorRegras implements ClassificadorDeIntencao {
 			"ja foi resolvido", "situacao", "consultar", "acompanhar", "protocolo");
 
 	private final ExtratorDeProtocolo extrator;
+	private final ExtratorDePedidoDeDados dados;
+
+	@Autowired
+	public ClassificadorPorRegras(ExtratorDeProtocolo extrator, ExtratorDePedidoDeDados dados) {
+		this.extrator = extrator;
+		this.dados = dados;
+	}
 
 	public ClassificadorPorRegras(ExtratorDeProtocolo extrator) {
-		this.extrator = extrator;
+		this(extrator, new ExtratorDePedidoDeDados());
 	}
 
 	@Override
@@ -47,7 +55,15 @@ public class ClassificadorPorRegras implements ClassificadorDeIntencao {
 		if (Texto.contemPalavra(texto, "chamado") && VERBOS_DE_ABERTURA.stream().anyMatch(v -> Texto.contemPalavra(texto, v))) {
 			return Optional.of(ResultadoIntencao.certa(Intencao.ABRIR_CHAMADO));
 		}
-		if (extrator.extrair(mensagem).isPresent() || Texto.contemAlguma(texto, PEDIDOS_DE_STATUS)) {
+		if (extrator.extrair(mensagem).isPresent()) {
+			return Optional.of(ResultadoIntencao.certa(Intencao.CONSULTAR_DEMANDA));
+		}
+		// Antes das palavras de status: "status das integrações" é um painel, não uma demanda.
+		Optional<ResultadoIntencao> pedidoDeDados = dados.extrair(mensagem).map(ResultadoIntencao::dados);
+		if (pedidoDeDados.isPresent()) {
+			return pedidoDeDados;
+		}
+		if (Texto.contemAlguma(texto, PEDIDOS_DE_STATUS)) {
 			return Optional.of(ResultadoIntencao.certa(Intencao.CONSULTAR_DEMANDA));
 		}
 		return Optional.empty();

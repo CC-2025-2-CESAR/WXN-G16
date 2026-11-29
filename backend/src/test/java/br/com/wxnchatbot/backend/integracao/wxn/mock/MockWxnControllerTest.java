@@ -25,7 +25,7 @@ class MockWxnControllerTest {
 
 	@BeforeEach
 	void preparar() {
-		mvc = MockMvcBuilders.standaloneSetup(new MockWxnController(new MockWxnDados(), ATRASO_MS)).build();
+		mvc = MockMvcBuilders.standaloneSetup(new MockWxnController(new MockWxnDados(), new MockPortalDoCliente(), ATRASO_MS)).build();
 	}
 
 	private MockHttpServletResponse consultar(UUID empresa, String protocolo) throws Exception {
