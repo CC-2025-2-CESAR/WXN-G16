@@ -29,6 +29,8 @@ class BaseDeConhecimentoTest {
 	@ParameterizedTest
 	@CsvSource(delimiter = '|', value = {
 			"esqueci minha senha do portal, como faço?|Esqueci a senha do portal",
+			"não consigo logar no portal|Não consigo entrar no portal",
+			"não consigo fazer login|Não consigo entrar no portal",
 			"minha conta foi bloqueada depois de errar a senha|Conta bloqueada depois de várias tentativas",
 			"a nota fiscal voltou rejeitada pela sefaz|Nota fiscal rejeitada pela SEFAZ",
 			"o pedido não aparece no ERP|Pedido ou cadastro não aparece no ERP",
@@ -50,6 +52,14 @@ class BaseDeConhecimentoTest {
 		assertTrue(BASE.melhorResposta("esqueci a senha do portal").isPresent());
 		assertTrue(BASE.melhorResposta("hmm").isEmpty());
 		assertTrue(BASE.melhorResposta("me conta uma piada").isEmpty());
+		assertTrue(BASE.melhorResposta("pode me contar uma história?").isEmpty());
+	}
+
+	@Test
+	void oVerboContarNaoViraAContaDoPortal() {
+		assertEquals(List.of("piada"), BaseDeConhecimento.termos("Me conta uma piada"));
+		assertEquals(List.of("histo"), BaseDeConhecimento.termos("pode contar uma história"));
+		assertEquals(List.of("conta", "bloqu"), BaseDeConhecimento.termos("minha conta bloqueada"));
 	}
 
 	@Test

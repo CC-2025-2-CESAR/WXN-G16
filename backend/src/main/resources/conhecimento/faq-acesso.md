@@ -1,5 +1,8 @@
 # Acesso ao portal (conteúdo de exemplo)
 
+## Não consigo entrar no portal
+Quando o cliente não consegue entrar, logar ou fazer login no portal: confira se o e-mail é o mesmo do cadastro e se o Caps Lock está desligado. Se o acesso for recusado, ele cria uma senha nova pelo link de redefinição na tela de login. Se a página nem abrir, teste outro navegador ou uma aba anônima e limpe o cache. Se nada disso resolver, ofereça abrir um chamado para o suporte.
+
 ## Esqueci a senha do portal
 1. Na tela de login do portal, clique em "Esqueci minha senha".
 2. Informe o e-mail cadastrado e confirme.

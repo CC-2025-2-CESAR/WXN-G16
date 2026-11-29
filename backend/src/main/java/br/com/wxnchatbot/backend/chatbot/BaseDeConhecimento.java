@@ -49,6 +49,14 @@ public class BaseDeConhecimento {
 			"oi", "ola", "bom", "boa", "dia", "tarde", "noite", "obrigado", "obrigada", "favor", "preciso", "quero", "queria",
 			"consigo", "pode", "posso", "tudo", "algo", "alguma", "algum", "la", "aqui", "ai", "entao", "tambem", "so", "ainda"));
 
+	/*
+	 * O verbo contar ("me conta", "pode contar") vira o mesmo radical de "conta" (a do portal), e "me conta uma piada"
+	 * achava o trecho da conta bloqueada. O infinitivo e o gerúndio são sempre o verbo; "conta" só é o verbo logo depois
+	 * de me, te, lhe ou nos. "Minha conta" continua sendo a conta.
+	 */
+	private static final Set<String> SEMPRE_VERBO_CONTAR = Set.of("contar", "contando");
+	private static final Set<String> PRONOMES_ANTES_DO_VERBO = Set.of("me", "te", "lhe", "nos");
+
 	/** Um pedaço da base: uma seção de um arquivo. */
 	public record Trecho(String fonte, String titulo, String texto) {
 	}
@@ -173,10 +181,19 @@ public class BaseDeConhecimento {
 		if (simples.isEmpty()) {
 			return List.of();
 		}
-		return Arrays.stream(simples.split(" "))
-				.filter(p -> p.length() > 1 && !PALAVRAS_VAZIAS.contains(p))
-				.map(BaseDeConhecimento::radical)
-				.toList();
+		String[] palavras = simples.split(" ");
+		List<String> termos = new ArrayList<>(palavras.length);
+		for (int i = 0; i < palavras.length; i++) {
+			String palavra = palavras[i];
+			if (palavra.length() > 1 && !PALAVRAS_VAZIAS.contains(palavra) && !verboContar(palavra, i > 0 ? palavras[i - 1] : "")) {
+				termos.add(radical(palavra));
+			}
+		}
+		return List.copyOf(termos);
+	}
+
+	private static boolean verboContar(String palavra, String anterior) {
+		return SEMPRE_VERBO_CONTAR.contains(palavra) || palavra.equals("conta") && PRONOMES_ANTES_DO_VERBO.contains(anterior);
 	}
 
 	private static String radical(String palavra) {
