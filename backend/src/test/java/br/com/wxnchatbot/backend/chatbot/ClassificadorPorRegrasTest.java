@@ -34,7 +34,14 @@ class ClassificadorPorRegrasTest {
 			"Não tenho o protocolo aqui|DUVIDA",
 			"Não quero falar com atendente, só uma dúvida|FALAR_COM_HUMANO",
 			"Oi, bom dia|DUVIDA",
-			"Obrigada!|DUVIDA" })
+			"Obrigada!|ENCERRAR",
+			"Era só isso, tchau|ENCERRAR",
+			"Deu certo, valeu!|ENCERRAR",
+			"Pode encerrar a conversa|ENCERRAR",
+			"Obrigado, mas ainda não abre|DUVIDA",
+			"Ainda não deu certo|DUVIDA",
+			"Pode encerrar o chamado que eu abri|DUVIDA",
+			"Meu chamado já foi resolvido?|CONSULTAR_DEMANDA" })
 	void classificaPelasPalavrasDaMensagem(String mensagem, Intencao esperada) {
 		ResultadoIntencao resultado = classificador.classificar(List.of(new MensagemLlm(Papel.USUARIO, mensagem)));
 

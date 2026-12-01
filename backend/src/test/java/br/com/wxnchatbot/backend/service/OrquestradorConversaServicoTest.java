@@ -9,7 +9,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -35,6 +38,7 @@ import br.com.wxnchatbot.backend.llm.LlmIndisponivelException;
 import br.com.wxnchatbot.backend.llm.MensagemLlm;
 import br.com.wxnchatbot.backend.llm.MensagemLlm.Papel;
 import br.com.wxnchatbot.backend.llm.PromptDaLily;
+import br.com.wxnchatbot.backend.model.Atendente;
 import br.com.wxnchatbot.backend.model.Chatbot;
 import br.com.wxnchatbot.backend.model.Cliente;
 import br.com.wxnchatbot.backend.model.Conversa;
@@ -167,7 +171,7 @@ class OrquestradorConversaServicoTest {
 	}
 
 	@Test
-	void conversaNaFilaGuardaSoAPerguntaENaoChamaALlm() {
+	void conversaNaFilaAvisaQueOClienteContinuaEsperandoSemChamarALlm() {
 		Conversa conversa = conversaComChatbot();
 		conversa.adicionarMensagem(conversa.getCliente(), "Quero falar com uma pessoa");
 		conversa.solicitarAtendente("Pediu atendimento humano");
@@ -175,11 +179,86 @@ class OrquestradorConversaServicoTest {
 
 		ResultadoTurno resultado = orquestrador.processarTurno(conversa.getId(), "Alguém pode me atender?");
 
-		assertNull(resultado.resposta());
+		assertEquals(OrquestradorConversaServico.AVISO_NA_FILA.formatted(HORARIO), resultado.resposta());
 		assertEquals(StatusConversa.AGUARDANDO_ATENDENTE, resultado.status());
+		assertEquals(3, conversa.getMensagens().size());
+		assertEquals(TipoRemetente.CHATBOT, conversa.getMensagens().get(2).getTipoRemetente());
+		verifyNoInteractions(llm, tickets);
+		verify(conversas).save(conversa);
+	}
+
+	@Test
+	void naFilaOAvisoNaoSeRepeteAntesDeDezMinutos() {
+		Conversa conversa = conversaComChatbot();
+		conversa.adicionarMensagem(conversa.getCliente(), "Quero falar com uma pessoa");
+		conversa.solicitarAtendente("Pediu atendimento humano");
+		when(conversas.findById(conversa.getId())).thenReturn(Optional.of(conversa));
+
+		orquestrador.processarTurno(conversa.getId(), "Alguém pode me atender?");
+		ResultadoTurno segunda = orquestrador.processarTurno(conversa.getId(), "Oi?");
+
+		assertNull(segunda.resposta());
+		assertEquals(4, conversa.getMensagens().size());
+	}
+
+	@Test
+	void naFilaOAvisoVoltaDepoisDeDezMinutos() {
+		Conversa conversa = conversaComChatbot();
+		conversa.adicionarMensagem(conversa.getCliente(), "Quero falar com uma pessoa");
+		conversa.solicitarAtendente("Pediu atendimento humano");
+		conversa.adicionarMensagem(conversa.getChatbot(), "Vou chamar um atendente.");
+		when(conversas.findById(conversa.getId())).thenReturn(Optional.of(conversa));
+		Clock onzeMinutosDepois = Clock.fixed(Instant.now().plus(Duration.ofMinutes(11)), ZoneOffset.UTC);
+		OrquestradorConversaServico depois = new OrquestradorConversaServico(conversas, roteador, tickets, atendentes,
+				HORARIO, null, onzeMinutosDepois);
+
+		ResultadoTurno resultado = depois.processarTurno(conversa.getId(), "Ainda estou esperando");
+
+		assertEquals(OrquestradorConversaServico.AVISO_NA_FILA.formatted(HORARIO), resultado.resposta());
+	}
+
+	@Test
+	void comAtendenteALilyFicaQuieta() {
+		Conversa conversa = conversaComChatbot();
+		conversa.adicionarMensagem(conversa.getCliente(), "Quero falar com uma pessoa");
+		conversa.solicitarAtendente("Pediu atendimento humano");
+		conversa.atribuirAtendente(new Atendente("Ana", "ana@wxn.example"));
+		when(conversas.findById(conversa.getId())).thenReturn(Optional.of(conversa));
+
+		ResultadoTurno resultado = orquestrador.processarTurno(conversa.getId(), "Oi, Ana");
+
+		assertNull(resultado.resposta());
+		assertEquals(StatusConversa.COM_ATENDENTE, resultado.status());
+		verifyNoInteractions(llm);
+	}
+
+	@Test
+	void despedidaEncerraAConversaComOResumoDaLily() {
+		Conversa conversa = conversaComChatbot();
+		when(conversas.findById(conversa.getId())).thenReturn(Optional.of(conversa));
+
+		ResultadoTurno resultado = orquestrador.processarTurno(conversa.getId(), "Era só isso, obrigada. Tchau!");
+
+		assertEquals(RoteadorDeIntencao.ENCERRANDO, resultado.resposta());
+		assertEquals(StatusConversa.ENCERRADA, resultado.status());
+		assertEquals(Optional.of(RoteadorDeIntencao.RESUMO_DO_ENCERRAMENTO), conversa.getResumoEncerramento());
+		assertTrue(conversa.getEncerradaEm().isPresent());
 		assertEquals(2, conversa.getMensagens().size());
 		verifyNoInteractions(llm, tickets);
 		verify(conversas).save(conversa);
+	}
+
+	@Test
+	void agradecimentoSoEncerraDepoisDoNao() {
+		Conversa conversa = conversaComChatbot();
+		when(conversas.findById(conversa.getId())).thenReturn(Optional.of(conversa));
+
+		ResultadoTurno primeira = orquestrador.processarTurno(conversa.getId(), "Obrigada!");
+		ResultadoTurno segunda = orquestrador.processarTurno(conversa.getId(), "Não, obrigada");
+
+		assertEquals(RoteadorDeIntencao.OFERECER_MAIS_AJUDA, primeira.resposta());
+		assertEquals(StatusConversa.COM_CHATBOT, primeira.status());
+		assertEquals(StatusConversa.ENCERRADA, segunda.status());
 	}
 
 	@Test
@@ -204,19 +283,17 @@ class OrquestradorConversaServicoTest {
 	}
 
 	@Test
-	void llmForaDoArRespondeMensagemPadraoEAbreTicketParaUmHumano() {
+	void llmForaDoArPedeParaRepetirSemMandarParaAFila() {
 		Conversa conversa = conversaComChatbot();
 		when(conversas.findById(conversa.getId())).thenReturn(Optional.of(conversa));
 		when(llm.responder(any(), any())).thenThrow(new LlmIndisponivelException("fora do ar", null));
-		when(tickets.abrir(eq(conversa.getId()), any()))
-				.thenAnswer(chamada -> conversa.solicitarAtendente(chamada.getArgument(1)));
 
 		ResultadoTurno resultado = orquestrador.processarTurno(conversa.getId(), "Oi");
 
-		assertTrue(resultado.resposta().contains("atendente"));
-		assertEquals(StatusConversa.AGUARDANDO_ATENDENTE, resultado.status());
+		assertEquals(OrquestradorConversaServico.MENSAGEM_LLM_INDISPONIVEL, resultado.resposta());
+		assertEquals(StatusConversa.COM_CHATBOT, resultado.status());
 		assertEquals(2, conversa.getMensagens().size());
-		verify(tickets).abrir(eq(conversa.getId()), any());
+		verifyNoInteractions(tickets);
 		verify(conversas).save(conversa);
 	}
 

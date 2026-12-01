@@ -26,9 +26,13 @@ public enum Situacao {
 	FORA_DE_ESCOPO("O assunto não é da WXN. Explique com gentileza o que a Lily faz (como na mensagem-base) e ofereça ajuda com isso."),
 	OFERECER_AJUDA_ANTES("O cliente pediu um atendente, mas ainda não contou o que precisa. Diga que a Lily resolve muita coisa na hora (como na mensagem-base), peça que conte o que aconteceu e avise que, se preferir mesmo falar com uma pessoa, é só pedir de novo."),
 	PEDIR_ESCLARECIMENTO("A Lily não entendeu bem o pedido. Peça com gentileza que o cliente explique de outro jeito, citando exemplos do que ela sabe fazer, como na mensagem-base."),
-	ENCAMINHANDO("O cliente pediu uma pessoa e a conversa já entrou na fila de atendimento. Avise que logo um atendente assume."),
-	ENCAMINHANDO_SEM_PROTOCOLO("O cliente não tem o protocolo, então não dá para localizar a demanda com segurança. Avise que vai chamar um atendente para buscar pelo cadastro dele."),
-	ENCAMINHANDO_POR_DUVIDA("A Lily não entendeu o pedido. Diga que não tem certeza de que consegue ajudar com isso e que vai chamar um atendente.");
+	PROPOR_ATENDENTE("A Lily não conseguiu entender o pedido, nem depois de pedir que o cliente explicasse de outro jeito. Pergunte se ele quer que a Lily chame um atendente e diga que ele também pode explicar de outro jeito. Não diga que já chamou: ela só chama se o cliente aceitar."),
+	PROPOR_ATENDENTE_SEM_PROTOCOLO("O cliente quer saber de uma demanda, mas não tem o protocolo e a Lily não a encontrou pelo nome. Explique que sem o protocolo não dá para localizar a demanda com segurança e pergunte se ele quer que a Lily chame um atendente para buscar pelo cadastro. Não diga que já chamou."),
+	PROPOR_ATENDENTE_POR_DUVIDA("A Lily não tem certeza de que consegue ajudar com esse pedido. Diga isso com gentileza e pergunte se o cliente quer que ela chame um atendente. Não diga que já chamou."),
+	ATENDENTE_RECUSADO("A Lily ofereceu chamar um atendente e o cliente não quis. Diga que tudo bem e peça que ele conte de outro jeito o que precisa, para a Lily continuar ajudando."),
+	OFERECER_MAIS_AJUDA("O cliente agradeceu ou contou que deu certo. Responda com simpatia e pergunte se pode ajudar com mais alguma coisa. Não se despeça ainda."),
+	ENCERRANDO("O cliente terminou e a Lily vai encerrar a conversa agora. Despeça-se com simpatia, avise que a conversa foi encerrada e que é só mandar uma mensagem quando precisar. Não faça pergunta."),
+	ENCAMINHANDO("O cliente pediu uma pessoa e a conversa já entrou na fila de atendimento. Avise que logo um atendente assume.");
 
 	private final String descricao;
 	private final boolean numerosExatos;

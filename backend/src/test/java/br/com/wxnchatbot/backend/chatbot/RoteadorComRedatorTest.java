@@ -111,9 +111,10 @@ class RoteadorComRedatorTest {
 
 		DecisaoDoTurno decisao = turno("Não lembro, pedi por telefone", ResultadoIntencao.certa(Intencao.DUVIDA));
 
-		Encaminhar encaminhar = assertInstanceOf(Encaminhar.class, decisao);
-		assertEquals("O cliente quer consultar uma demanda, mas não tem o protocolo", encaminhar.motivo());
-		verify(redator).escrever(eq(Situacao.ENCAMINHANDO_SEM_PROTOCOLO), eq(RoteadorDeIntencao.ENCAMINHANDO_SEM_PROTOCOLO), any());
+		// Sem o protocolo a Lily oferece o atendente (não encaminha sozinha), com o texto escrito pela IA.
+		assertEquals(new Responder("IA: " + RoteadorDeIntencao.PROPOR_ATENDENTE_SEM_PROTOCOLO), decisao);
+		verify(redator).escrever(eq(Situacao.PROPOR_ATENDENTE_SEM_PROTOCOLO),
+				eq(RoteadorDeIntencao.PROPOR_ATENDENTE_SEM_PROTOCOLO), any());
 		verifyNoInteractions(consultaDemanda);
 	}
 

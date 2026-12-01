@@ -11,6 +11,12 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import static org.mockito.Mockito.times;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -23,6 +29,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.transaction.PlatformTransactionManager;
 
+import br.com.wxnchatbot.backend.model.Atendente;
 import br.com.wxnchatbot.backend.model.Chatbot;
 import br.com.wxnchatbot.backend.model.Cliente;
 import br.com.wxnchatbot.backend.model.Conversa;
@@ -327,5 +334,81 @@ class ChatServicoTest {
 	@Test
 	void idDaEmpresaPadraoSemONomeDaEmpresaImpedeOServicoDeSubir() {
 		assertThrows(IllegalStateException.class, () -> servico("", ID_EMPRESA_PADRAO.toString()));
+	}
+
+	// Conversa parada: a Lily encerra a velha e atende numa nova.
+
+	/** O serviço com o relógio adiantado em {@code tempo}: as mensagens criadas agora ficam "velhas". */
+	private ChatServico servicoDaquiA(Duration tempo) {
+		return new ChatServico(clientes, empresas, chatbots, conversas, orquestrador, transacoes, EMPRESA_PADRAO, "",
+				Duration.ofHours(12), Duration.ofHours(24), Clock.fixed(Instant.now().plus(tempo), ZoneOffset.UTC));
+	}
+
+	private Conversa abertaDe(Cliente cliente) {
+		Conversa aberta = new Conversa(cliente, lily, OrigemConversa.TELEGRAM);
+		aberta.adicionarMensagem(cliente, "Quero falar com uma pessoa");
+		when(clientes.findByTelefoneIn(anyCollection())).thenReturn(List.of(cliente));
+		when(conversas.findFirstByClienteIdAndStatusNotOrderByIniciadaEmDesc(cliente.getId(), StatusConversa.ENCERRADA))
+				.thenReturn(Optional.of(aberta));
+		when(orquestrador.processarTurno(any(), eq("Oi"))).thenReturn(new ResultadoTurno("Olá!", StatusConversa.COM_CHATBOT));
+		return aberta;
+	}
+
+	@Test
+	void conversaParadaHaMaisDeDozeHorasComALilyEEncerradaEOClienteGanhaUmaNova() {
+		Cliente maria = cliente(empresa, "tg:7700000001");
+		Conversa aberta = abertaDe(maria);
+		when(chatbots.findFirstByAtivoTrueOrderByIdAsc()).thenReturn(Optional.of(lily));
+
+		RespostaChat resposta = servicoDaquiA(Duration.ofHours(13)).receber(OrigemConversa.TELEGRAM, "tg:7700000001", null, "Oi");
+
+		assertEquals(StatusConversa.ENCERRADA, aberta.getStatus());
+		assertTrue(aberta.getResumoEncerramento().orElseThrow().contains("parada por mais de 12 horas"));
+		ArgumentCaptor<Conversa> salvas = ArgumentCaptor.forClass(Conversa.class);
+		verify(conversas, times(2)).save(salvas.capture());
+		Conversa nova = salvas.getAllValues().get(1);
+		assertEquals(StatusConversa.COM_CHATBOT, nova.getStatus());
+		assertEquals(nova.getId(), resposta.conversaId());
+		verify(orquestrador).processarTurno(nova.getId(), "Oi");
+	}
+
+	@Test
+	void conversaComAtendenteSemRespostaHaMaisDeUmDiaVoltaParaALily() {
+		Cliente maria = cliente(empresa, "tg:7700000001");
+		Conversa aberta = abertaDe(maria);
+		aberta.solicitarAtendente("O cliente pediu para falar com um atendente");
+		aberta.atribuirAtendente(new Atendente("Ana Martins", "ana@wxn.example"));
+		when(chatbots.findFirstByAtivoTrueOrderByIdAsc()).thenReturn(Optional.of(lily));
+
+		RespostaChat resposta = servicoDaquiA(Duration.ofHours(25)).receber(OrigemConversa.TELEGRAM, "tg:7700000001", null, "Oi");
+
+		assertEquals(StatusConversa.ENCERRADA, aberta.getStatus());
+		assertTrue(aberta.getResumoEncerramento().orElseThrow().contains("ninguém da equipe respondeu por mais de 24 horas"));
+		assertTrue(aberta.getTicket().orElseThrow().getResolvidoEm().isPresent());
+		assertTrue(!aberta.getId().equals(resposta.conversaId()));
+	}
+
+	@Test
+	void conversaNaFilaHaPoucoTempoContinuaAMesma() {
+		Cliente maria = cliente(empresa, "tg:7700000001");
+		Conversa aberta = abertaDe(maria);
+		aberta.solicitarAtendente("O cliente pediu para falar com um atendente");
+
+		RespostaChat resposta = servicoDaquiA(Duration.ofHours(2)).receber(OrigemConversa.TELEGRAM, "tg:7700000001", null, "Oi");
+
+		assertEquals(StatusConversa.AGUARDANDO_ATENDENTE, aberta.getStatus());
+		assertEquals(aberta.getId(), resposta.conversaId());
+		verify(conversas, never()).save(any());
+	}
+
+	@Test
+	void conversaComALilyQueAcabouDeFalarContinuaAMesma() {
+		Cliente maria = cliente(empresa, "tg:7700000001");
+		Conversa aberta = abertaDe(maria);
+
+		RespostaChat resposta = servicoDaquiA(Duration.ofHours(11)).receber(OrigemConversa.TELEGRAM, "tg:7700000001", null, "Oi");
+
+		assertEquals(aberta.getId(), resposta.conversaId());
+		assertEquals(StatusConversa.COM_CHATBOT, aberta.getStatus());
 	}
 }

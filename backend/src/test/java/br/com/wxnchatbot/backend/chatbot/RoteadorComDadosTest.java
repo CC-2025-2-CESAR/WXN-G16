@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
 import br.com.wxnchatbot.backend.chatbot.DecisaoDoTurno.Encaminhar;
+import br.com.wxnchatbot.backend.chatbot.DecisaoDoTurno.Encerrar;
 import br.com.wxnchatbot.backend.chatbot.DecisaoDoTurno.Responder;
 import br.com.wxnchatbot.backend.ferramenta.AssuntoDosDados;
 import br.com.wxnchatbot.backend.ferramenta.ConfirmacaoChamadoServico;
@@ -82,6 +83,7 @@ class RoteadorComDadosTest {
 		String resposta = switch (decisao) {
 			case Responder r -> r.texto();
 			case Encaminhar e -> e.texto();
+			case Encerrar e -> e.texto();
 		};
 		conversa.adicionarMensagem(conversa.getChatbot(), resposta);
 		historico.add(new MensagemLlm(Papel.ASSISTENTE, resposta));
