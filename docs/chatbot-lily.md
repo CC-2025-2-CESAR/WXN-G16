@@ -9,15 +9,20 @@ como ligar a LLM real. Código em `backend/src/main/java/br/com/wxnchatbot/backe
 ```
 canal (Telegram, WhatsApp pelo Twilio ou pela Meta, ou a API de chat)
   └─ ChatServico            acha o cliente pelo telefone, acha ou abre a conversa
+       │                    (conversa parada é encerrada antes, veja "Quando a Lily encerra a conversa")
        └─ OrquestradorConversaServico   grava a mensagem do cliente
-            ├─ conversa com um atendente (ou na fila)? só grava; a Lily não responde
+            ├─ conversa na fila? a Lily avisa que o cliente continua esperando (no máximo a cada 10 minutos)
+            ├─ conversa com um atendente? só grava; quem responde é o atendente
             └─ conversa com a Lily → RoteadorDeIntencao
                  ├─ tem um pedido de chamado esperando "sim"? → InterpretadorDeConfirmacao
+                 ├─ a Lily ofereceu um atendente? "sim" chama, "não" segue com ela
+                 ├─ a Lily perguntou se pode ajudar em mais alguma coisa e o cliente disse "não"? → encerra
                  └─ senão → ClassificadorDeIntencao → intenção → ação
 ```
 
-O **orquestrador** é quem grava as mensagens e abre o ticket quando a Lily encaminha; o **roteador** só decide. A conversa
-passa a `AGUARDANDO_ATENDENTE` pelo `TicketServico` (que calcula a urgência e o resumo), e entra na fila do dashboard.
+O **orquestrador** é quem grava as mensagens, abre o ticket quando a Lily encaminha e encerra a conversa quando a Lily
+decide encerrar; o **roteador** só decide. A conversa passa a `AGUARDANDO_ATENDENTE` pelo `TicketServico` (que calcula a
+urgência e o resumo), e entra na fila do dashboard.
 
 ## Intenções e ações
 
@@ -26,10 +31,16 @@ passa a `AGUARDANDO_ATENDENTE` pelo `TicketServico` (que calcula a urgência e o
 | `CONSULTAR_DEMANDA` | Acha o protocolo na mensagem (regex, nunca a LLM) e chama `ConsultaDemandaFerramenta`. Sem protocolo, procura a demanda pelo título ("a do relatório de vendas") ou mostra as demandas da empresa (as em aberto primeiro, no máximo cinco) |
 | `CONSULTAR_DADOS` | Busca os números da empresa no portal da WXN e responde com eles, mais um gráfico, uma planilha e o link de um painel, conforme o pedido. Veja "Painéis, planilhas e links" |
 | `ABRIR_CHAMADO` | Pede os detalhes (se a mensagem for vaga), mostra título e descrição e pergunta "Posso confirmar?". **Só abre depois de um "sim" claro**. Se o cliente já contou o problema antes, usa essa descrição |
-| `DUVIDA` | Responde pela LLM com o prompt da Lily, os trechos da base de conhecimento que combinam com a pergunta e o contexto do cliente (veja "Base de conhecimento"). Se a LLM cair, responde com o trecho da base que mais combina, quando há um bom o bastante. Também cobre cumprimentos e agradecimentos |
-| `FALAR_COM_HUMANO` | O atendente é o **último recurso**: quem pede logo de cara, sem ter contado nada, ouve antes o que a Lily resolve na hora. Vai direto para a fila quem insiste (pede de novo), quem já contou o problema nesta conversa ou quem relata algo grave (urgência alta) |
+| `DUVIDA` | Responde pela LLM com o prompt da Lily, os trechos da base de conhecimento que combinam com a pergunta e o contexto do cliente (veja "Base de conhecimento"). Se a LLM cair, responde com o trecho da base que mais combina, quando há um bom o bastante. Também cobre cumprimentos |
+| `FALAR_COM_HUMANO` | O atendente é o **último recurso**: quem pede logo de cara, sem ter contado nada, ouve antes o que a Lily resolve na hora. Vai direto para a fila quem insiste (pede de novo), quem já contou o problema nesta conversa, quem relata algo grave (urgência alta) ou quem pede uma pessoa logo depois de a Lily oferecer |
+| `ENCERRAR` | O cliente terminou. Despedida clara ("tchau", "era só isso", "pode encerrar", "não preciso de mais nada") encerra na hora; agradecimento ou "deu certo" ganha antes um "posso ajudar com mais alguma coisa?", e o "não" seguinte encerra. Veja "Quando a Lily encerra a conversa" |
 | `FORA_DE_ESCOPO` | Recusa com gentileza (o texto vem do `Redator`, veja "Quem escreve as respostas") |
-| `INCERTO` | Se a base de conhecimento tem a resposta, responde; senão pede para o cliente contar de outro jeito. Só na segunda vez seguida encaminha para um atendente |
+| `INCERTO` | Se a base de conhecimento tem a resposta, responde; senão pede para o cliente contar de outro jeito. Na segunda vez seguida **oferece** um atendente, e só chama se o cliente aceitar |
+
+Quando é a Lily que não consegue ajudar (mensagem confusa duas vezes, demanda sem protocolo que ela não acha pelo nome,
+resposta da LLM barrada pelo filtro), ela **pergunta** se pode chamar um atendente. "Sim", "pode chamar" ou "chama, por
+favor" colocam a conversa na fila com o motivo da oferta; "não" faz a Lily pedir para o cliente contar de outro jeito;
+qualquer outro pedido segue o caminho normal.
 
 Abaixo do limiar de confiança (`chatbot.intencao.limiar-confianca`, 0,7) qualquer intenção vira `INCERTO`.
 
@@ -146,7 +157,21 @@ Dá para trocar por outro classificador (por exemplo um modelo próprio para dec
 ## Filtro de saída e plano B
 
 - A resposta livre da LLM (caso `DUVIDA`) passa pelo `FiltroDeSaida` antes de ir para o cliente. Ela é barrada se repetir uma linha do prompt de sistema ou se prometer uma ação que a Lily não faz sozinha (por exemplo, "abri o chamado" ou "vou abrir um chamado"). As demais respostas vêm de texto pronto do código e não passam pelo filtro.
-- Se a resposta for barrada, ou se a LLM falhar ou demorar (`LlmIndisponivelException`), a Lily responde uma mensagem padrão e a conversa vai para a fila de atendimento com um ticket aberto.
+- Se a resposta for barrada, a Lily usa o trecho da base de conhecimento que mais combina com a pergunta; sem um bom o bastante, ela oferece um atendente (só chama se o cliente aceitar).
+- Se a LLM falhar ou demorar (`LlmIndisponivelException`) e não houver trecho da base para a pergunta, a Lily pede para o cliente mandar de novo daqui a pouco. A conversa **não** vai para a fila por isso: um soluço do Gemini não pode mandar todo mundo para um atendente.
+
+## Quando a Lily encerra a conversa
+
+* **O cliente terminou**: veja a intenção `ENCERRAR`. O resumo do encerramento fica "Encerrada pela Lily: o cliente
+  terminou…" e, no histórico do painel, o atendente aparece como "Lily (assistente virtual)".
+* **A conversa ficou parada**: só é olhada quando o cliente volta a escrever (nada é encerrado sozinho, então as
+  conversas de demonstração na fila continuam lá). Com a Lily, depois de `CHATBOT_ENCERRAR_APOS_INATIVIDADE` (12 horas)
+  sem mensagem; na fila ou com um atendente, depois de `ATENDIMENTO_DEVOLVER_A_LILY_APOS` (24 horas) sem ninguém da equipe
+  responder (contando do pedido de atendente, da hora em que o atendente assumiu e da última fala dele). A Lily encerra a
+  conversa velha com o motivo no resumo (o ticket fica resolvido) e atende a mensagem numa conversa nova. Sem isso, quem
+  ficou com um atendente que não voltou não recebia mais resposta nenhuma.
+* Enquanto a conversa espera na fila, cada mensagem do cliente recebe "Recebi sua mensagem! Você continua na fila…", no
+  máximo uma vez a cada 10 minutos. Com um atendente, a Lily fica quieta.
 
 ## Configuração (variáveis de ambiente)
 
@@ -162,6 +187,8 @@ Dá para trocar por outro classificador (por exemplo um modelo próprio para dec
 | `WXN_API_BASE_URL` | o mock do próprio backend no `dev` | Onde a Lily busca demandas, chamados e os dados dos painéis. Obrigatória em `prod`; veja [`integracao-wxn.md`](integracao-wxn.md) |
 | `RELATORIOS_VALIDADE` | `30d` | Por quanto tempo vale o link de um painel enviado pela Lily |
 | `RELATORIOS_URL_DO_PAINEL` | a primeira origem de `CORS_ALLOWED_ORIGINS` | Endereço do frontend usado nos links `#/r/{token}` |
+| `CHATBOT_ENCERRAR_APOS_INATIVIDADE` | `12h` | Conversa com a Lily parada por mais que isso é encerrada quando o cliente volta a escrever |
+| `ATENDIMENTO_DEVOLVER_A_LILY_APOS` | `24h` | Conversa na fila ou com atendente sem resposta da equipe por mais que isso volta para a Lily (numa conversa nova) |
 
 A API de chat exige o login de um atendente e cada chamada pode gastar a cota da LLM, por isso fica desligada em
 produção. No perfil `prod,demo` ela fica ligada (o `demo` traz o `dev`): desligue com `CHAT_API_HABILITADA=false` se for
@@ -174,9 +201,9 @@ O passo a passo (entrar, pegar o token CSRF e mandar mensagens como um cliente) 
 conversa. A resposta traz:
 
 * `status`: `COM_CHATBOT` enquanto a Lily atende, `AGUARDANDO_ATENDENTE` quando ela encaminhou (a conversa já aparece em
-  `GET /api/fila`);
-* `resposta`: o texto da Lily, ou `null` quando a conversa está com um atendente ou na fila (a Lily não fala, e a mensagem
-  do cliente só fica gravada);
+  `GET /api/fila`), `ENCERRADA` quando ela encerrou (a próxima mensagem abre outra conversa);
+* `resposta`: o texto da Lily, ou `null` quando a conversa está com um atendente (a mensagem do cliente só fica gravada)
+  ou na fila e a Lily já avisou há menos de 10 minutos;
 * `anexos`: o que a Lily mandou junto (`tipo` `GRAFICO`, `PLANILHA` ou `PAINEL`, `titulo`, `caminho` público e `token`).
 
 Os protocolos de exemplo (`WXN-2026-0001` a `0003`) só aparecem para clientes da empresa de id

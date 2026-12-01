@@ -10,6 +10,8 @@ import { AnexosDaMensagem } from './AnexosDaMensagem';
 
 type Periodo = 'hoje' | '7' | '30' | '90' | 'todos';
 const TAMANHO_PAGINA = 10;
+/** Conversa encerrada sem atendente foi a Lily que encerrou (o cliente terminou com ela ou a conversa ficou parada). */
+const QUEM_ENCERRA_SEM_ATENDENTE = 'Lily (assistente virtual)';
 const ORIGENS: { valor: OrigemConversa; rotulo: string }[] = [
   { valor: 'WHATSAPP', rotulo: 'WhatsApp' },
   { valor: 'SIMULADOR', rotulo: 'Teste' },
@@ -85,7 +87,7 @@ function Detalhe({
             <div><span>Iniciada em</span><strong>{formatoDataHora.format(new Date(item.iniciadaEm))}</strong></div>
             <div><span>Encerrada em</span><strong>{formatoDataHora.format(new Date(item.encerradaEm))}</strong></div>
             <div><span>Tempo total</span><strong>{duracao(Date.parse(item.encerradaEm) - Date.parse(item.iniciadaEm))}</strong></div>
-            <div><span>Atendente</span><strong>{item.atendenteNome ?? 'Não atribuído'}</strong></div>
+            <div><span>Atendente</span><strong>{item.atendenteNome ?? QUEM_ENCERRA_SEM_ATENDENTE}</strong></div>
           </div>
 
           <div className="history-context-grid">
@@ -299,7 +301,7 @@ export function HistoryPage({ atendente }: { atendente: Atendente }) {
               <tr key={item.conversaId} tabIndex={0} onClick={() => abrir(item.conversaId)} onKeyDown={(evento) => tecladoDaLinha(evento, item.conversaId)}>
                 <td><div className="history-client"><span className="avatar">{iniciais(item.clienteNome)}</span><span><strong>{item.clienteNome}</strong><small>{formatarTelefone(item.clienteTelefone)}</small></span></div></td>
                 <td><span className="history-reason">{item.motivo || 'Motivo não informado'}</span></td>
-                <td><span className="history-agent">{item.atendenteNome ?? 'Não atribuído'}</span></td>
+                <td><span className="history-agent">{item.atendenteNome ?? QUEM_ENCERRA_SEM_ATENDENTE}</span></td>
                 <td><SeloDeOrigem origem={item.origem} /></td>
                 <td><time dateTime={item.encerradaEm} className="history-date">{formatoDataHora.format(new Date(item.encerradaEm))}</time></td>
                 <td><button type="button" className="history-row-action" aria-label={`Abrir histórico de ${item.clienteNome}`} onClick={(evento) => { evento.stopPropagation(); abrir(item.conversaId); }}><Icon name="chevron-right" /></button></td>

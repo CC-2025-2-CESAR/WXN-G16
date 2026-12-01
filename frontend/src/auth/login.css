@@ -229,6 +229,7 @@
 .wxn-login-password-field button:hover { background: #eef4ff; color: #0049ff; }
 .wxn-login-password-field button svg { width: 19px; height: 19px; }
 .wxn-login-error { margin: 17px 0 0; padding: 12px 14px; border: 1px solid #f3c7ca; border-radius: 10px; background: #fff0f0; color: #a3323c; font-size: .85rem; line-height: 1.5; }
+.wxn-login-aviso { margin: 17px 0 0; padding: 12px 14px; border: 1px solid #c9d8ff; border-radius: 10px; background: #f2f6ff; color: #23407a; font-size: .85rem; line-height: 1.5; }
 .wxn-login-submit {
   width: 100%;
   height: 54px;

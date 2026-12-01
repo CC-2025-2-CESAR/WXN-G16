@@ -4,6 +4,8 @@ import './login.css'
 type Props = {
   loading: boolean
   error: string | null
+  /** Explica uma espera longa (o servidor acordando); só aparece enquanto o login está em andamento. */
+  aviso?: string | null
   onLogin: (email: string, password: string) => void
 }
 
@@ -26,7 +28,7 @@ function EyeIcon({ visible }: { visible: boolean }) {
   )
 }
 
-export function LoginScreen({ loading, error, onLogin }: Props) {
+export function LoginScreen({ loading, error, aviso, onLogin }: Props) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
@@ -101,6 +103,7 @@ export function LoginScreen({ loading, error, onLogin }: Props) {
               </button>
             </div>
             {error && <div className="wxn-login-error" role="alert">{error}</div>}
+            {loading && aviso && <div className="wxn-login-aviso" role="status">{aviso}</div>}
             <button className="wxn-login-submit" type="submit" disabled={loading}>
               <span>{loading ? 'Entrando…' : 'Entrar na central'}</span><ArrowIcon />
             </button>

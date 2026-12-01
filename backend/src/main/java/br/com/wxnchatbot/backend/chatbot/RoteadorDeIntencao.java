@@ -18,6 +18,7 @@ import org.springframework.stereotype.Component;
 
 import br.com.wxnchatbot.backend.chatbot.BaseDeConhecimento.Trecho;
 import br.com.wxnchatbot.backend.chatbot.DecisaoDoTurno.Encaminhar;
+import br.com.wxnchatbot.backend.chatbot.DecisaoDoTurno.Encerrar;
 import br.com.wxnchatbot.backend.chatbot.DecisaoDoTurno.Responder;
 import br.com.wxnchatbot.backend.chatbot.InterpretadorDeConfirmacao.Resposta;
 import br.com.wxnchatbot.backend.ferramenta.ConfirmacaoChamadoServico;
@@ -54,6 +55,10 @@ import br.com.wxnchatbot.backend.service.ClassificadorUrgencia;
  * <p>A Lily tenta resolver antes de chamar uma pessoa: dúvida vai para a base de conhecimento (RAG) com o contexto do
  * cliente; pedido sem protocolo mostra a lista de demandas; mensagem confusa ganha uma pergunta antes; e quem pede um
  * atendente logo de cara ouve antes o que ela consegue fazer (se insistir, ou se o caso for grave, vai para a fila).
+ * Quando é ela que não consegue ajudar, pergunta se pode chamar um atendente e só chama se o cliente aceitar.
+ *
+ * <p>A Lily também encerra a conversa: na despedida ("tchau", "era só isso") encerra na hora; num agradecimento ou
+ * quando o cliente conta que deu certo, pergunta antes se pode ajudar em mais alguma coisa.
  */
 @Component
 public class RoteadorDeIntencao {
@@ -68,9 +73,14 @@ public class RoteadorDeIntencao {
 	static final String CHAMADO_INDISPONIVEL = "Não consegui abrir o chamado agora. Responda sim para eu tentar de novo em instantes ou peça para falar com um atendente.";
 	static final String PEDIDO_EXPIROU = "Não encontrei um pedido de chamado esperando confirmação. Se quiser, me conte de novo o que está acontecendo.";
 	static final String CHAMADO_CANCELADO = "Tudo bem, não abri o chamado. Posso ajudar com mais alguma coisa?";
-	static final String ENCAMINHANDO = "Claro! Vou chamar um atendente para te ajudar. Você já está na fila e logo alguém assume a conversa.";
-	static final String ENCAMINHANDO_SEM_PROTOCOLO = "Sem o protocolo eu não consigo localizar a demanda com segurança. Vou chamar um atendente para buscar pelo seu cadastro.";
-	static final String ENCAMINHANDO_POR_DUVIDA = "Não tenho certeza de que consigo ajudar com isso, então vou chamar um atendente para você.";
+	public static final String ENCAMINHANDO = "Claro! Vou chamar um atendente para te ajudar. Você já está na fila e logo alguém assume a conversa.";
+	static final String PROPOR_ATENDENTE = "Ainda não consegui entender o que você precisa. Quer que eu chame um atendente? Se preferir, me conte de outro jeito que eu continuo tentando.";
+	static final String PROPOR_ATENDENTE_SEM_PROTOCOLO = "Sem o protocolo eu não consigo localizar a demanda com segurança. Quer que eu chame um atendente para buscar pelo seu cadastro?";
+	static final String PROPOR_ATENDENTE_POR_DUVIDA = "Não tenho certeza de que consigo ajudar com isso por aqui. Quer que eu chame um atendente?";
+	static final String ATENDENTE_RECUSADO = "Tudo bem! Então me conta de outro jeito o que você precisa, que eu continuo tentando por aqui.";
+	public static final String OFERECER_MAIS_AJUDA = "Fico feliz em ajudar! Posso ajudar com mais alguma coisa?";
+	public static final String ENCERRANDO = "Combinado! Vou encerrar nossa conversa por aqui. Quando precisar, é só mandar uma mensagem que eu te atendo de novo.";
+	public static final String RESUMO_DO_ENCERRAMENTO = "Encerrada pela Lily: o cliente terminou (se despediu ou disse que não precisava de mais nada).";
 	static final String PEDIR_ASSUNTO_DOS_DADOS = "Posso te mostrar estes dados da sua empresa: vendas faturadas, disponibilidade do sistema, sincronizações com o ERP, notas fiscais, chamados de suporte, usuários ativos, faturas e serviços contratados. Qual você quer ver? Mando com gráfico, planilha ou link do painel.";
 	static final String DADOS_INDISPONIVEIS = "Não consegui buscar esses dados agora. Tente de novo em instantes, por favor.";
 	static final String OFERECER_AJUDA_ANTES = "Posso resolver muita coisa por aqui agora mesmo: tirar dúvidas e resolver problemas no sistema, mostrar painéis, relatórios e faturas, ver o andamento de demandas e abrir chamados. Me conta o que aconteceu? Se preferir mesmo falar com uma pessoa, é só pedir de novo que eu te passo para um atendente.";
@@ -84,7 +94,11 @@ public class RoteadorDeIntencao {
 
 	/** O que a Lily acabou de pedir ao cliente: a próxima mensagem dele é a resposta a esse pedido. */
 	private enum Pendencia {
-		PROTOCOLO, DETALHES, ASSUNTO_DOS_DADOS, ATENDENTE_OFERECIDO, ESCLARECIMENTO
+		PROTOCOLO, DETALHES, ASSUNTO_DOS_DADOS, ATENDENTE_OFERECIDO, ESCLARECIMENTO,
+		/** A Lily perguntou se pode ajudar em mais alguma coisa: um "não" agora encerra a conversa. */
+		ENCERRAMENTO_OFERECIDO,
+		/** A Lily não conseguiu ajudar e perguntou se pode chamar um atendente: só um "sim" chama. */
+		ATENDENTE_PROPOSTO
 	}
 
 	/** O caminho escolhido para a mensagem e o que o classificador achou dela. */
@@ -111,6 +125,8 @@ public class RoteadorDeIntencao {
 	 * Lily na conversa, o que não vale mais quando é a LLM que escreve.
 	 */
 	private final Map<UUID, Pendencia> pendencias = new ConcurrentHashMap<>();
+	/** Por que a Lily ofereceu o atendente (vai para o ticket se o cliente aceitar). */
+	private final Map<UUID, String> motivosDaProposta = new ConcurrentHashMap<>();
 
 	@Autowired
 	public RoteadorDeIntencao(ClassificadorDeIntencao classificador, ExtratorDeProtocolo extrator,
@@ -160,10 +176,21 @@ public class RoteadorDeIntencao {
 		String texto = ultimaDoCliente(historico);
 		UUID empresaId = conversa.getEmpresa().getId();
 		Pendencia pendente = pendencias.remove(conversa.getId());
+		String motivoDaProposta = motivosDaProposta.remove(conversa.getId());
 		if (confirmacaoChamado.temPedidoPendente(empresaId, conversa.getId())) {
 			return tratarConfirmacao(empresaId, conversa, historico, texto);
 		}
 		String anterior = ultimaDoChatbot(conversa).orElse("");
+		if (pendente == Pendencia.ATENDENTE_PROPOSTO) {
+			Optional<DecisaoDoTurno> resposta = respostaAoAtendenteProposto(texto, motivoDaProposta, historico);
+			if (resposta.isPresent()) {
+				return resposta.get();
+			}
+		}
+		boolean ofereceuMaisAjuda = pendente == Pendencia.ENCERRAMENTO_OFERECIDO || Despedida.perguntouSeQuerMaisAlgo(anterior);
+		if (ofereceuMaisAjuda && Despedida.recusaMaisAjuda(texto)) {
+			return encerrar(historico);
+		}
 		boolean esperaProtocolo = pendente == Pendencia.PROTOCOLO || anterior.equals(PEDIR_PROTOCOLO);
 		boolean esperaDetalhes = pendente == Pendencia.DETALHES || anterior.equals(PEDIR_DETALHES);
 		boolean esperaAssunto = pendente == Pendencia.ASSUNTO_DOS_DADOS;
@@ -175,6 +202,7 @@ public class RoteadorDeIntencao {
 					historico);
 			case DUVIDA -> responderDuvida(conversa, historico);
 			case FALAR_COM_HUMANO -> pedidoDeAtendente(conversa, texto, historico, pendente);
+			case ENCERRAR -> fimDaConversa(conversa.getId(), texto, ofereceuMaisAjuda, historico);
 			case FORA_DE_ESCOPO -> responder(Situacao.FORA_DE_ESCOPO, FORA_DE_ESCOPO, historico);
 			case INCERTO -> incerto(conversa, texto, historico, pendente);
 		};
@@ -186,6 +214,49 @@ public class RoteadorDeIntencao {
 
 	private Encaminhar encaminhar(String motivo, Situacao situacao, String rascunho, List<MensagemLlm> historico) {
 		return new Encaminhar(motivo, redator.escrever(situacao, rascunho, historico));
+	}
+
+	// ---------------------------------------------------------------------------------------------------------------
+	// Fim da conversa e atendente como último recurso
+	// ---------------------------------------------------------------------------------------------------------------
+
+	/** Despedida clara encerra na hora; agradecimento ou "deu certo" ganha antes um "posso ajudar em mais alguma coisa?". */
+	private DecisaoDoTurno fimDaConversa(UUID conversaId, String texto, boolean jaOfereceu, List<MensagemLlm> historico) {
+		if (jaOfereceu || Despedida.seDespediu(texto)) {
+			return encerrar(historico);
+		}
+		pendencias.put(conversaId, Pendencia.ENCERRAMENTO_OFERECIDO);
+		return responder(Situacao.OFERECER_MAIS_AJUDA, OFERECER_MAIS_AJUDA, historico);
+	}
+
+	private Encerrar encerrar(List<MensagemLlm> historico) {
+		return new Encerrar(RESUMO_DO_ENCERRAMENTO, redator.escrever(Situacao.ENCERRANDO, ENCERRANDO, historico));
+	}
+
+	/** A Lily não conseguiu ajudar: pergunta se pode chamar um atendente e só chama se o cliente aceitar. */
+	private Responder proporAtendente(UUID conversaId, String motivo, Situacao situacao, String rascunho,
+			List<MensagemLlm> historico) {
+		pendencias.put(conversaId, Pendencia.ATENDENTE_PROPOSTO);
+		motivosDaProposta.put(conversaId, motivo);
+		return responder(situacao, rascunho, historico);
+	}
+
+	/**
+	 * A resposta à oferta de um atendente: "sim" chama, "não" segue com a Lily e uma despedida encerra. Qualquer outra
+	 * coisa é um pedido novo e segue o caminho normal (vazio).
+	 */
+	private Optional<DecisaoDoTurno> respostaAoAtendenteProposto(String texto, String motivo, List<MensagemLlm> historico) {
+		if (interpretador.interpretar(texto) == Resposta.SIM || interpretador.aceitaAtendente(texto)) {
+			String doTicket = motivo == null ? "O cliente aceitou falar com um atendente" : motivo;
+			return Optional.of(encaminhar(doTicket, Situacao.ENCAMINHANDO, ENCAMINHANDO, historico));
+		}
+		if (Despedida.seDespediu(texto)) {
+			return Optional.of(encerrar(historico));
+		}
+		if (Despedida.recusaMaisAjuda(texto) && !Despedida.encerra(texto)) {
+			return Optional.of(responder(Situacao.ATENDENTE_RECUSADO, ATENDENTE_RECUSADO, historico));
+		}
+		return Optional.empty();
 	}
 
 	/** Classifica a mensagem; quando ela responde a uma pergunta da Lily, segue o assunto dessa pergunta. */
@@ -234,8 +305,13 @@ public class RoteadorDeIntencao {
 		if (FiltroDeSaida.seguro(texto)) {
 			return new Responder(texto);
 		}
-		return encaminhar("A resposta da LLM foi barrada pelo filtro de saída", Situacao.ENCAMINHANDO_POR_DUVIDA,
-				ENCAMINHANDO_POR_DUVIDA, historico);
+		// A resposta da LLM foi barrada: vale o trecho da base, se houver um bom; senão a Lily oferece um atendente.
+		Optional<Trecho> trecho = conhecimento.melhorResposta(pergunta);
+		if (trecho.isPresent()) {
+			return new Responder(respostaDaBase(trecho.get()));
+		}
+		return proporAtendente(conversa.getId(), "A resposta da LLM foi barrada pelo filtro de saída",
+				Situacao.PROPOR_ATENDENTE_POR_DUVIDA, PROPOR_ATENDENTE_POR_DUVIDA, historico);
 	}
 
 	static String respostaDaBase(Trecho trecho) {
@@ -261,11 +337,14 @@ public class RoteadorDeIntencao {
 		return ultima;
 	}
 
-	/** Mensagem confusa: se a base tem a resposta, responde; senão pergunta de novo; só na segunda vez chama alguém. */
+	/**
+	 * Mensagem confusa: se a base tem a resposta, responde; senão pergunta de novo; na segunda vez oferece um atendente
+	 * (e só chama se o cliente aceitar).
+	 */
 	private DecisaoDoTurno incerto(Conversa conversa, String texto, List<MensagemLlm> historico, Pendencia pendente) {
 		if (pendente == Pendencia.ESCLARECIMENTO) {
-			return encaminhar("A Lily não conseguiu entender o pedido do cliente", Situacao.ENCAMINHANDO_POR_DUVIDA,
-					ENCAMINHANDO_POR_DUVIDA, historico);
+			return proporAtendente(conversa.getId(), "A Lily não conseguiu entender o pedido do cliente",
+					Situacao.PROPOR_ATENDENTE, PROPOR_ATENDENTE, historico);
 		}
 		if (conhecimento.melhorResposta(texto).isPresent()) {
 			return responderDuvida(conversa, historico);
@@ -279,7 +358,8 @@ public class RoteadorDeIntencao {
 	 * hora. Vai direto para a fila quem insiste, quem já tentou com a Lily nesta conversa ou quem relata algo grave.
 	 */
 	private DecisaoDoTurno pedidoDeAtendente(Conversa conversa, String texto, List<MensagemLlm> historico, Pendencia pendente) {
-		boolean insistiu = pendente == Pendencia.ATENDENTE_OFERECIDO;
+		// Pedir uma pessoa logo depois de a Lily oferecer o atendente também é aceitar a oferta.
+		boolean insistiu = pendente == Pendencia.ATENDENTE_OFERECIDO || pendente == Pendencia.ATENDENTE_PROPOSTO;
 		boolean grave = urgencia.classificar(texto).getNivel() == NivelUrgencia.ALTA;
 		if (insistiu || grave || jaContouAlgo(historico)) {
 			return encaminhar("O cliente pediu para falar com um atendente", Situacao.ENCAMINHANDO, ENCAMINHANDO, historico);
@@ -344,8 +424,8 @@ public class RoteadorDeIntencao {
 						new ResultadoConsultaDemanda.Encontrada(pelaDescricao.get()).resumoParaCliente(), historico);
 			}
 			if (esperaProtocolo) {
-				return encaminhar("O cliente quer consultar uma demanda, mas não tem o protocolo",
-						Situacao.ENCAMINHANDO_SEM_PROTOCOLO, ENCAMINHANDO_SEM_PROTOCOLO, historico);
+				return proporAtendente(conversaId, "O cliente quer consultar uma demanda, mas não tem o protocolo",
+						Situacao.PROPOR_ATENDENTE_SEM_PROTOCOLO, PROPOR_ATENDENTE_SEM_PROTOCOLO, historico);
 			}
 			if (!demandas.isEmpty()) {
 				pendencias.put(conversaId, Pendencia.PROTOCOLO);

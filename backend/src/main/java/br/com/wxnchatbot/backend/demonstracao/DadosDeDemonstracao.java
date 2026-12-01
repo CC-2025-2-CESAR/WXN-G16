@@ -9,6 +9,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,8 +27,10 @@ import br.com.wxnchatbot.backend.service.FilaConversasServico;
 import br.com.wxnchatbot.backend.service.TicketServico;
 import jakarta.persistence.EntityManager;
 
+/** A demonstração antiga (fila, conversas com a Lily, um atendimento encerrado). Roda antes da {@link VitrineDaLily}. */
 @Component
 @Profile("demo")
+@Order(1)
 public class DadosDeDemonstracao implements CommandLineRunner {
 
 	public static final String NOME_EMPRESA = "Empresa Demonstração";

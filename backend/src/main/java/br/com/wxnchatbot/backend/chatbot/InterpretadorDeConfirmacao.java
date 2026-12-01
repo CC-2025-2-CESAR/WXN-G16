@@ -26,6 +26,27 @@ public class InterpretadorDeConfirmacao {
 	private static final Set<String> ENFEITES = Set.of("por", "favor", "pf", "pfv", "abrir", "abre", "abra", "mesmo",
 			"com", "certeza", "tudo", "bem", "obrigado", "obrigada", "valeu", "o", "a", "e", "pode", "sim");
 
+	/** O que pode aparecer num "sim" à oferta de um atendente ("pode chamar", "chama sim, por favor"). */
+	private static final Set<String> ACEITES_DE_ATENDENTE = Set.of("sim", "s", "pode", "quero", "claro", "ok", "okay",
+			"isso", "beleza", "por", "favor", "pf", "pfv", "chama", "chame", "chamar", "manda", "mande", "um", "uma",
+			"atendente", "pessoa", "alguem", "prefiro", "ser", "gostaria", "obrigado", "obrigada", "e", "o", "a", "mesmo",
+			"agora", "aceito", "positivo", "uhum", "aham", "fechado");
+
+	private static final Set<String> SINAIS_DE_SIM = Set.of("sim", "s", "pode", "quero", "claro", "ok", "okay", "chama",
+			"chame", "chamar", "manda", "mande", "prefiro", "gostaria", "beleza", "isso", "aceito", "positivo", "uhum",
+			"aham", "fechado");
+
+	/**
+	 * O "sim" à oferta de um atendente. É mais solto que o do chamado ("pode chamar" vale), porque aceitar só coloca a
+	 * conversa na fila, sem gravar nada na API da WXN. Qualquer negativa ou pedido diferente não é aceite.
+	 */
+	public boolean aceitaAtendente(String mensagem) {
+		String[] palavras = Texto.normalizar(mensagem).strip().split(" ");
+		return palavras.length <= 8 && Arrays.stream(palavras).noneMatch(NEGATIVAS::contains)
+				&& Arrays.stream(palavras).allMatch(ACEITES_DE_ATENDENTE::contains)
+				&& Arrays.stream(palavras).anyMatch(SINAIS_DE_SIM::contains);
+	}
+
 	public Resposta interpretar(String mensagem) {
 		String[] palavras = Texto.normalizar(mensagem).strip().split(" ");
 		if (Arrays.stream(palavras).anyMatch(NEGATIVAS::contains)) {

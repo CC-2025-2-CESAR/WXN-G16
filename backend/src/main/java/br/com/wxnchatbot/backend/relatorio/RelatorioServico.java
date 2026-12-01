@@ -79,10 +79,16 @@ public class RelatorioServico {
 	/** Gera o token e guarda o relatório. Fica na mesma transação da mensagem da Lily que o leva. */
 	@Transactional
 	public Relatorio publicar(UUID conversaId, RelatorioPreparado preparado) {
+		return publicar(conversaId, preparado, validade);
+	}
+
+	/** Com outra validade para o link: as conversas de demonstração usam links que duram mais. */
+	@Transactional
+	public Relatorio publicar(UUID conversaId, RelatorioPreparado preparado, Duration validadeDoLink) {
 		ConteudoDoRelatorio conteudo = preparado.conteudo();
 		Instant agora = relogio.instant();
 		Relatorio relatorio = new Relatorio(novoToken(), conversaId, preparado.assunto(), conteudo.titulo(),
-				json.writeValueAsString(conteudo), preparado.formatos(), agora, agora.plus(validade));
+				json.writeValueAsString(conteudo), preparado.formatos(), agora, agora.plus(validadeDoLink));
 		return repositorio.save(relatorio);
 	}
 

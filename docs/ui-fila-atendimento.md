@@ -47,6 +47,16 @@ A criação acontece uma vez: se a "Empresa Demonstração" já existe, o backen
 não cria nada de novo. Conversas assumidas ou encerradas não voltam para a
 fila, então, para repetir a demonstração do zero, recrie o banco.
 
+Junto vem a **vitrine da Lily** (`VitrineDaLily`): quatro conversas que mostram
+o que ela faz sozinha, com os dados de exemplo da empresa. Carolina Prado pede
+as vendas (gráfico e link do painel), Eduardo Lins a planilha das notas fiscais
+e Larissa Campos a segunda via da fatura; as três terminam encerradas pela
+Lily e ficam no **Histórico**. Bruno Tavares vê o gráfico de disponibilidade e
+depois pede uma pessoa, então fica na fila. Diferente do resto, cada conversa
+da vitrine é criada se ainda não existir (pelo telefone): um banco que já tinha
+a demonstração, como o de produção, ganha as que faltam na próxima subida. Os
+links dessas conversas valem um ano.
+
 ## O que a tela faz
 
 A página é a **Fila de conversas**, com três abas: **Aguardando**, **Em atendimento** (as conversas do atendente) e
