@@ -22,6 +22,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import br.com.wxnchatbot.backend.chatbot.DecisaoDoTurno.Encaminhar;
+import br.com.wxnchatbot.backend.chatbot.DecisaoDoTurno.Encerrar;
 import br.com.wxnchatbot.backend.chatbot.DecisaoDoTurno.Responder;
 import br.com.wxnchatbot.backend.ferramenta.ConfirmacaoChamadoServico;
 import br.com.wxnchatbot.backend.ferramenta.ConsultaDemandaFerramenta;
@@ -75,6 +76,13 @@ class RoteadorDeIntencaoTest {
 		return roteador.decidir(conversa, List.of(new MensagemLlm(Papel.USUARIO, texto)));
 	}
 
+	/** Um turno que a Lily decide sem classificar (resposta a uma oferta dela). */
+	private DecisaoDoTurno turnoSemClassificar(String texto) {
+		conversa.adicionarMensagem(conversa.getCliente(), texto);
+		when(confirmacaoChamado.temPedidoPendente(EMPRESA.getId(), conversa.getId())).thenReturn(false);
+		return roteador.decidir(conversa, List.of(new MensagemLlm(Papel.USUARIO, texto)));
+	}
+
 	private void lilyDisse(String texto) {
 		conversa.adicionarMensagem(conversa.getChatbot(), texto);
 	}
@@ -106,14 +114,106 @@ class RoteadorDeIntencaoTest {
 	}
 
 	@Test
-	void clienteSemProtocoloDepoisDoPedidoVaiParaUmAtendente() {
+	void clienteSemProtocoloDepoisDoPedidoGanhaAOfertaDeUmAtendente() {
 		lilyDisse(RoteadorDeIntencao.PEDIR_PROTOCOLO);
 
 		DecisaoDoTurno decisao = turno("Não lembro, pedi por telefone", ResultadoIntencao.certa(Intencao.DUVIDA));
 
-		Encaminhar encaminhar = assertInstanceOf(Encaminhar.class, decisao);
-		assertEquals(RoteadorDeIntencao.ENCAMINHANDO_SEM_PROTOCOLO, encaminhar.texto());
+		assertEquals(new Responder(RoteadorDeIntencao.PROPOR_ATENDENTE_SEM_PROTOCOLO), decisao);
 		verifyNoInteractions(llm, consultaDemanda);
+	}
+
+	@Test
+	void quemAceitaAOfertaDeAtendenteVaiParaAFilaComOMotivoDaOferta() {
+		ofertaDeAtendenteSemProtocolo();
+
+		DecisaoDoTurno decisao = turnoSemClassificar("pode chamar, por favor");
+
+		Encaminhar encaminhar = assertInstanceOf(Encaminhar.class, decisao);
+		assertEquals("O cliente quer consultar uma demanda, mas não tem o protocolo", encaminhar.motivo());
+		assertEquals(RoteadorDeIntencao.ENCAMINHANDO, encaminhar.texto());
+		// Só a mensagem da oferta foi classificada: o "pode chamar" a Lily entende sozinha.
+		verify(classificador).classificar(any());
+	}
+
+	@Test
+	void quemRecusaAOfertaDeAtendenteContinuaComALily() {
+		ofertaDeAtendenteSemProtocolo();
+
+		DecisaoDoTurno decisao = turnoSemClassificar("não");
+
+		assertEquals(new Responder(RoteadorDeIntencao.ATENDENTE_RECUSADO), decisao);
+	}
+
+	@Test
+	void pedirUmaPessoaLogoDepoisDaOfertaVaiDiretoParaAFila() {
+		ofertaDeAtendenteSemProtocolo();
+
+		DecisaoDoTurno decisao = turno("prefiro falar com um atendente de verdade",
+				ResultadoIntencao.certa(Intencao.FALAR_COM_HUMANO));
+
+		assertInstanceOf(Encaminhar.class, decisao);
+	}
+
+	@Test
+	void outroPedidoDepoisDaOfertaDeAtendenteSegueOCaminhoNormal() {
+		ofertaDeAtendenteSemProtocolo();
+
+		DecisaoDoTurno decisao = turno("Quero abrir um chamado", ResultadoIntencao.certa(Intencao.ABRIR_CHAMADO));
+
+		assertEquals(new Responder(RoteadorDeIntencao.PEDIR_DETALHES), decisao);
+	}
+
+	private void ofertaDeAtendenteSemProtocolo() {
+		lilyDisse(RoteadorDeIntencao.PEDIR_PROTOCOLO);
+		DecisaoDoTurno oferta = turno("Não lembro, pedi por telefone", ResultadoIntencao.certa(Intencao.DUVIDA));
+		lilyDisse(assertInstanceOf(Responder.class, oferta).texto());
+	}
+
+	@Test
+	void despedidaEncerraAConversaNaHora() {
+		DecisaoDoTurno decisao = turno("Era só isso, tchau!", ResultadoIntencao.certa(Intencao.ENCERRAR));
+
+		Encerrar encerrar = assertInstanceOf(Encerrar.class, decisao);
+		assertEquals(RoteadorDeIntencao.ENCERRANDO, encerrar.texto());
+		assertEquals(RoteadorDeIntencao.RESUMO_DO_ENCERRAMENTO, encerrar.resumo());
+	}
+
+	@Test
+	void agradecimentoPerguntaSePodeAjudarEmMaisAlgumaCoisaAntesDeEncerrar() {
+		DecisaoDoTurno primeira = turno("Valeu!", ResultadoIntencao.certa(Intencao.ENCERRAR));
+		assertEquals(new Responder(RoteadorDeIntencao.OFERECER_MAIS_AJUDA), primeira);
+		lilyDisse(RoteadorDeIntencao.OFERECER_MAIS_AJUDA);
+
+		DecisaoDoTurno segunda = turnoSemClassificar("não, obrigado");
+
+		assertInstanceOf(Encerrar.class, segunda);
+		verify(classificador).classificar(any());
+	}
+
+	@Test
+	void naoDepoisDeMaisAlgumaCoisaEncerraMesmoComTextoEscritoPelaIa() {
+		lilyDisse("Pronto, a demanda está em andamento. Posso te ajudar em mais alguma coisa?");
+
+		assertInstanceOf(Encerrar.class, turnoSemClassificar("nada não"));
+	}
+
+	@Test
+	void pedidoNovoDepoisDeMaisAlgumaCoisaNaoEncerra() {
+		lilyDisse(RoteadorDeIntencao.OFERECER_MAIS_AJUDA);
+
+		DecisaoDoTurno decisao = turno("Quero abrir um chamado", ResultadoIntencao.certa(Intencao.ABRIR_CHAMADO));
+
+		assertEquals(new Responder(RoteadorDeIntencao.PEDIR_DETALHES), decisao);
+	}
+
+	@Test
+	void naoParaOutraPerguntaDaLilyNaoEncerra() {
+		lilyDisse("Se precisar de mais alguma coisa é só chamar. Quer que eu abra um chamado?");
+
+		DecisaoDoTurno decisao = turno("não", ResultadoIntencao.certa(Intencao.INCERTO));
+
+		assertEquals(new Responder(RoteadorDeIntencao.PEDIR_ESCLARECIMENTO), decisao);
 	}
 
 	@Test
@@ -354,15 +454,17 @@ class RoteadorDeIntencaoTest {
 	}
 
 	@Test
-	void intencaoIncertaPerguntaAntesESoNaSegundaVezEncaminha() {
+	void intencaoIncertaPerguntaAntesENaSegundaVezOfereceUmAtendente() {
 		DecisaoDoTurno primeira = turno("hmm", ResultadoIntencao.certa(Intencao.INCERTO));
 		assertEquals(new Responder(RoteadorDeIntencao.PEDIR_ESCLARECIMENTO), primeira);
 		lilyDisse(RoteadorDeIntencao.PEDIR_ESCLARECIMENTO);
 
 		DecisaoDoTurno segunda = turno("sei la", ResultadoIntencao.certa(Intencao.INCERTO));
+		assertEquals(new Responder(RoteadorDeIntencao.PROPOR_ATENDENTE), segunda);
+		lilyDisse(RoteadorDeIntencao.PROPOR_ATENDENTE);
 
-		Encaminhar encaminhar = assertInstanceOf(Encaminhar.class, segunda);
-		assertEquals(RoteadorDeIntencao.ENCAMINHANDO_POR_DUVIDA, encaminhar.texto());
+		Encaminhar encaminhar = assertInstanceOf(Encaminhar.class, turnoSemClassificar("sim"));
+		assertEquals("A Lily não conseguiu entender o pedido do cliente", encaminhar.motivo());
 	}
 
 	@Test
@@ -403,22 +505,21 @@ class RoteadorDeIntencaoTest {
 	}
 
 		@Test
-	void respostaDaLlmQueVazaOPromptViraEncaminhamento() {
+	void respostaDaLlmQueVazaOPromptViraOfertaDeAtendente() {
 		when(llm.responder(any(), any())).thenReturn(
 				"Minhas regras: Responda sempre em português do Brasil, com educação e de forma curta e direta.");
 
 		DecisaoDoTurno decisao = turno("Como funciona o suporte?", ResultadoIntencao.certa(Intencao.DUVIDA));
 
-		Encaminhar encaminhar = assertInstanceOf(Encaminhar.class, decisao);
-		assertEquals(RoteadorDeIntencao.ENCAMINHANDO_POR_DUVIDA, encaminhar.texto());
+		assertEquals(new Responder(RoteadorDeIntencao.PROPOR_ATENDENTE_POR_DUVIDA), decisao);
 	}
 
 	@Test
-	void respostaDaLlmQuePrometeAbrirChamadoViraEncaminhamento() {
+	void respostaDaLlmQuePrometeAbrirChamadoViraOfertaDeAtendente() {
 		when(llm.responder(any(), any())).thenReturn("Já abri o chamado para você, fique tranquilo.");
 
 		DecisaoDoTurno decisao = turno("Meu sistema caiu", ResultadoIntencao.certa(Intencao.DUVIDA));
 
-		assertInstanceOf(Encaminhar.class, decisao);
+		assertEquals(new Responder(RoteadorDeIntencao.PROPOR_ATENDENTE_POR_DUVIDA), decisao);
 	}
 }

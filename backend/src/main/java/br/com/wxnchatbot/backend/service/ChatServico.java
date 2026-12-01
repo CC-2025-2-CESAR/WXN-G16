@@ -1,10 +1,16 @@
 package br.com.wxnchatbot.backend.service;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.locks.ReentrantLock;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -28,6 +34,7 @@ import br.com.wxnchatbot.backend.repository.EmpresaRepositorio;
 @Service
 public class ChatServico {
 
+	private static final Logger log = LoggerFactory.getLogger(ChatServico.class);
 	private static final int TRANCAS = 64;
 	private static final String BOAS_VINDAS = "Oi, eu sou a Lily, assistente virtual da WXN. Como posso ajudar?";
 
@@ -39,12 +46,34 @@ public class ChatServico {
 	private final TransactionTemplate transacao;
 	private final String empresaPadrao;
 	private final UUID empresaPadraoId;
+	private final Duration inatividadeComALily;
+	private final Duration esperaPelaEquipe;
+	private final Clock relogio;
 	private final ReentrantLock[] trancas = new ReentrantLock[TRANCAS];
 
+	@Autowired
 	public ChatServico(ClienteRepositorio clientes, EmpresaRepositorio empresas, ChatbotRepositorio chatbots,
 			ConversaRepositorio conversas, OrquestradorConversaServico orquestrador,
 			PlatformTransactionManager transacoes, @Value("${chat.empresa-padrao:}") String empresaPadrao,
-			@Value("${chat.empresa-padrao-id:}") String empresaPadraoId) {
+			@Value("${chat.empresa-padrao-id:}") String empresaPadraoId,
+			@Value("${chatbot.conversa.encerrar-apos-inatividade:12h}") Duration inatividadeComALily,
+			@Value("${atendimento.devolver-a-lily-apos:24h}") Duration esperaPelaEquipe) {
+		this(clientes, empresas, chatbots, conversas, orquestrador, transacoes, empresaPadrao, empresaPadraoId,
+				inatividadeComALily, esperaPelaEquipe, Clock.systemUTC());
+	}
+
+	/** Com os tempos padrão para encerrar conversa parada (12 horas com a Lily, 24 horas sem resposta da equipe). */
+	public ChatServico(ClienteRepositorio clientes, EmpresaRepositorio empresas, ChatbotRepositorio chatbots,
+			ConversaRepositorio conversas, OrquestradorConversaServico orquestrador,
+			PlatformTransactionManager transacoes, String empresaPadrao, String empresaPadraoId) {
+		this(clientes, empresas, chatbots, conversas, orquestrador, transacoes, empresaPadrao, empresaPadraoId,
+				Duration.ofHours(12), Duration.ofHours(24), Clock.systemUTC());
+	}
+
+	ChatServico(ClienteRepositorio clientes, EmpresaRepositorio empresas, ChatbotRepositorio chatbots,
+			ConversaRepositorio conversas, OrquestradorConversaServico orquestrador,
+			PlatformTransactionManager transacoes, String empresaPadrao, String empresaPadraoId,
+			Duration inatividadeComALily, Duration esperaPelaEquipe, Clock relogio) {
 		this.clientes = clientes;
 		this.empresas = empresas;
 		this.chatbots = chatbots;
@@ -53,6 +82,9 @@ public class ChatServico {
 		this.transacao = new TransactionTemplate(transacoes);
 		this.empresaPadrao = empresaPadrao == null ? "" : empresaPadrao.strip();
 		this.empresaPadraoId = lerId(empresaPadraoId, this.empresaPadrao);
+		this.inatividadeComALily = inatividadeComALily;
+		this.esperaPelaEquipe = esperaPelaEquipe;
+		this.relogio = relogio;
 		for (int i = 0; i < TRANCAS; i++) {
 			trancas[i] = new ReentrantLock();
 		}
@@ -93,11 +125,25 @@ public class ChatServico {
 		}
 	}
 
+	/**
+	 * A conversa aberta do cliente, ou uma nova. A aberta que ficou parada (veja {@link ConversaParada}) é encerrada pela
+	 * Lily antes, e a mensagem vai para uma conversa nova com ela.
+	 */
 	private UUID localizarOuAbrirConversa(OrigemConversa origem, String telefone, String nome) {
 		Cliente cliente = localizarOuCadastrarCliente(telefone, nome);
-		return conversas.findFirstByClienteIdAndStatusNotOrderByIniciadaEmDesc(cliente.getId(), StatusConversa.ENCERRADA)
-				.map(Conversa::getId)
-				.orElseGet(() -> conversas.save(new Conversa(cliente, chatbotAtivo(), origem)).getId());
+		Optional<Conversa> aberta = conversas.findFirstByClienteIdAndStatusNotOrderByIniciadaEmDesc(cliente.getId(),
+				StatusConversa.ENCERRADA);
+		if (aberta.isPresent()) {
+			Optional<String> motivo = ConversaParada.motivoParaEncerrar(aberta.get(), relogio.instant(),
+					inatividadeComALily, esperaPelaEquipe);
+			if (motivo.isEmpty()) {
+				return aberta.get().getId();
+			}
+			aberta.get().encerrar(motivo.get());
+			conversas.save(aberta.get());
+			log.info("Conversa {} encerrada pela Lily antes da nova mensagem: {}", aberta.get().getId(), motivo.get());
+		}
+		return conversas.save(new Conversa(cliente, chatbotAtivo(), origem)).getId();
 	}
 
 	private Cliente localizarOuCadastrarCliente(String telefone, String nome) {

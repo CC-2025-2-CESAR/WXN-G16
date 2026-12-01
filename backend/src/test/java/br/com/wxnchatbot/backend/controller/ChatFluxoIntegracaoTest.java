@@ -172,14 +172,31 @@ class ChatFluxoIntegracaoTest {
 	}
 
 	@Test
-	void consultaSemProtocoloPedeEDepoisEncaminhaQuandoClienteNaoTem() throws Exception {
+	void consultaSemProtocoloPedeOfereceOAtendenteESoEncaminhaComOSimDoCliente() throws Exception {
 		RespostaChat pedido = enviar(TELEFONE, "Quero saber o andamento da minha demanda");
 		assertTrue(pedido.resposta().contains("protocolo"));
 
 		RespostaChat semProtocolo = enviar(TELEFONE, "Não lembro, pedi por telefone");
+		assertEquals(StatusConversa.COM_CHATBOT, semProtocolo.status());
+		assertTrue(semProtocolo.resposta().contains("Quer que eu chame um atendente"));
 
-		assertEquals(StatusConversa.AGUARDANDO_ATENDENTE, semProtocolo.status());
-		assertTrue(semProtocolo.resposta().contains("atendente"));
+		RespostaChat aceitou = enviar(TELEFONE, "Pode chamar, por favor");
+
+		assertEquals(StatusConversa.AGUARDANDO_ATENDENTE, aceitou.status());
+		assertTrue(aceitou.resposta().contains("atendente"));
+	}
+
+	@Test
+	void despedidaEncerraAConversaEAProximaMensagemAbreOutra() throws Exception {
+		RespostaChat primeira = enviar(TELEFONE, "Quero abrir um chamado");
+
+		RespostaChat tchau = enviar(TELEFONE, "Deixa pra lá, era só isso. Tchau!");
+		assertEquals(StatusConversa.ENCERRADA, tchau.status());
+		assertEquals(primeira.conversaId(), tchau.conversaId());
+
+		RespostaChat voltou = enviar(TELEFONE, "Oi de novo");
+		assertEquals(StatusConversa.COM_CHATBOT, voltou.status());
+		assertTrue(!voltou.conversaId().equals(tchau.conversaId()));
 	}
 
 	@Test

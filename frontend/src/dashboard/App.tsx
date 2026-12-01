@@ -242,6 +242,14 @@ export default function App({ atendente, onLogout, onReady }: Props) {
             <div className="header-actions">
               <span className="today">{dateLabel}</span>
               <button
+                className="icon-button atalhos"
+                onClick={() => setModal("atalhos")}
+                aria-label="Ver os atalhos de teclado"
+                title="Atalhos de teclado (?)"
+              >
+                <Icon name="keyboard" />
+              </button>
+              <button
                 className="icon-button notifications"
                 onClick={() => setModal("notifications")}
                 aria-label="Ver notificações"
@@ -324,7 +332,10 @@ export default function App({ atendente, onLogout, onReady }: Props) {
                       : "Carregando a fila…"}
               </span>
               <span>
-                WXN Tecnologia <b>·</b> Atualização automática a cada 15 s <b>·</b> Tecle <kbd>?</kbd> para ver os atalhos
+                WXN Tecnologia <b>·</b> Atualização automática a cada 15 s <b>·</b>{" "}
+                <button type="button" className="link-atalhos" onClick={() => setModal("atalhos")}>
+                  Tecle <kbd>?</kbd> para ver os atalhos
+                </button>
               </span>
             </footer>
           )}

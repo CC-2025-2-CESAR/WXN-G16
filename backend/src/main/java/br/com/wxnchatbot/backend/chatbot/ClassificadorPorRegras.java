@@ -41,7 +41,12 @@ public class ClassificadorPorRegras implements ClassificadorDeIntencao {
 
 	@Override
 	public ResultadoIntencao classificar(List<MensagemLlm> conversa) {
-		return decidir(ultimaDoCliente(conversa)).orElse(ResultadoIntencao.certa(Intencao.DUVIDA));
+		String ultima = ultimaDoCliente(conversa);
+		// "Não" logo depois de a Lily perguntar se pode ajudar em mais alguma coisa é o fim da conversa.
+		if (Despedida.perguntouSeQuerMaisAlgo(anteriorDaLily(conversa)) && Despedida.recusaMaisAjuda(ultima)) {
+			return ResultadoIntencao.certa(Intencao.ENCERRAR);
+		}
+		return decidir(ultima).orElse(ResultadoIntencao.certa(Intencao.DUVIDA));
 	}
 
 	/** Só responde quando uma regra decide com segurança; nos demais casos devolve vazio. */
@@ -63,6 +68,9 @@ public class ClassificadorPorRegras implements ClassificadorDeIntencao {
 		if (pedidoDeDados.isPresent()) {
 			return pedidoDeDados;
 		}
+		if (Despedida.encerra(mensagem)) {
+			return Optional.of(ResultadoIntencao.certa(Intencao.ENCERRAR));
+		}
 		if (Texto.contemAlguma(texto, PEDIDOS_DE_STATUS)) {
 			return Optional.of(ResultadoIntencao.certa(Intencao.CONSULTAR_DEMANDA));
 		}
@@ -76,5 +84,22 @@ public class ClassificadorPorRegras implements ClassificadorDeIntencao {
 			}
 		}
 		throw new IllegalArgumentException("conversa sem mensagem do cliente");
+	}
+
+	/** O que a Lily disse logo antes da última mensagem do cliente; vazio se ela não disse nada. */
+	static String anteriorDaLily(List<MensagemLlm> conversa) {
+		boolean passouDoCliente = false;
+		for (int i = conversa.size() - 1; i >= 0; i--) {
+			MensagemLlm mensagem = conversa.get(i);
+			if (mensagem.papel() == Papel.USUARIO) {
+				if (passouDoCliente) {
+					return "";
+				}
+				passouDoCliente = true;
+			} else if (passouDoCliente) {
+				return mensagem.conteudo();
+			}
+		}
+		return "";
 	}
 }

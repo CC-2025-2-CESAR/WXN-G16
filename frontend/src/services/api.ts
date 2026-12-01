@@ -28,6 +28,12 @@ export class ErroApi extends Error {
 }
 
 const TEMPO_LIMITE_MS = 10_000;
+/**
+ * O login e a checagem da sessão esperam o backend acordar: no plano grátis do Azure ele dorme depois de uns 20 minutos
+ * parado e leva perto de um minuto para voltar. Com os 10 segundos de sempre, quem chegava com ele dormindo só via
+ * "demorou demais", com a senha certa ou errada.
+ */
+const TEMPO_PARA_ACORDAR_MS = 90_000;
 const MENSAGEM_TEMPO_ESGOTADO = 'O servidor demorou demais para responder.';
 let tokenCsrf: string | null = null;
 let buscaToken: Promise<string> | null = null;
@@ -103,6 +109,25 @@ export async function obterTokenCsrf(): Promise<string> {
   return buscaToken;
 }
 
+/**
+ * Acorda o backend (e já deixa o token CSRF pronto) enquanto a pessoa digita a senha na tela de login. Erro aqui não
+ * importa: o login tenta de novo e mostra o que houver.
+ */
+export function acordarServidor(): void {
+  obterTokenCsrf().catch(() => undefined);
+}
+
+/** Espera a promessa, mas desiste junto com o sinal: a busca do token é compartilhada e não pode ser cancelada por um só. */
+function ateOSinal<T>(promessa: Promise<T>, signal?: AbortSignal | null): Promise<T> {
+  if (!signal) return promessa;
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolver, rejeitar) => {
+    const desistir = () => rejeitar(signal.reason);
+    signal.addEventListener('abort', desistir, { once: true });
+    promessa.then(resolver, rejeitar).finally(() => signal.removeEventListener('abort', desistir));
+  });
+}
+
 const METODOS_SEM_CSRF = ['GET', 'HEAD', 'OPTIONS'];
 
 /**
@@ -115,7 +140,7 @@ export async function buscarComSessao(url: string, init: RequestInit = {}): Prom
   const enviar = async () => {
     const headers = new Headers(init.headers);
     // Pegar o token pode abrir uma sessão nova, então a sessão entra no cabeçalho só depois.
-    if (protegido) headers.set('X-XSRF-TOKEN', await obterTokenCsrf());
+    if (protegido) headers.set('X-XSRF-TOKEN', await ateOSinal(obterTokenCsrf(), init.signal));
     if (sessao) headers.set(CABECALHO_SESSAO, sessao);
     const resposta = await fetch(url, { ...init, headers });
     atualizarSessao(resposta);
@@ -127,8 +152,8 @@ export async function buscarComSessao(url: string, init: RequestInit = {}): Prom
   return enviar();
 }
 
-async function requisitar(caminho: string, init?: RequestInit) {
-  const limite = AbortSignal.timeout(TEMPO_LIMITE_MS);
+async function requisitar(caminho: string, init?: RequestInit, tempoLimiteMs = TEMPO_LIMITE_MS) {
+  const limite = AbortSignal.timeout(tempoLimiteMs);
   const signal = init?.signal ? AbortSignal.any([init.signal, limite]) : limite;
   const resposta = await buscarComSessao(`${API_URL}${caminho}`, { ...init, signal }).catch((erro: unknown) => {
     if (erro instanceof ErroApi) throw erro;
@@ -149,7 +174,7 @@ async function requisitar(caminho: string, init?: RequestInit) {
 
 export async function sessaoAtual(): Promise<Atendente> {
   if (!sessao) throw new ErroApi('Faça login como atendente para continuar.', 401);
-  const resposta = await requisitar('/api/auth/me');
+  const resposta = await requisitar('/api/auth/me', undefined, TEMPO_PARA_ACORDAR_MS);
   return resposta.json();
 }
 
@@ -158,7 +183,7 @@ export async function entrar(email: string, senha: string): Promise<Atendente> {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, senha }),
-  });
+  }, TEMPO_PARA_ACORDAR_MS);
   tokenCsrf = null;
   return resposta.json();
 }
