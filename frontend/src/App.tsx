@@ -3,13 +3,16 @@ import DashboardApp from './dashboard/App'
 import { LoginScreen } from './auth/LoginScreen'
 import { LoginLoadingScreen } from './auth/LoginLoadingScreen'
 import { emailDaContaDeTeste } from './auth/demoAccess'
-import { DEMO_ATIVO, ErroApi, entrar, listarAtendentes, mensagemDoErro, sair, sessaoAtual } from './services/api'
+import { DEMO_ATIVO, ErroApi, acordarServidor, entrar, listarAtendentes, mensagemDoErro, sair, sessaoAtual } from './services/api'
 import type { Atendente } from './types/fila'
 import RelatorioPublico from './relatorio/RelatorioPublico'
 import './dashboard/styles.css'
 import './dashboard/painel.css'
 
 const CHAVE_DEMO = 'wxn-demo-atendente'
+/** Depois de quanto tempo esperando o servidor a tela explica a demora. */
+const AVISO_DE_DEMORA_MS = 4000
+const SERVIDOR_ACORDANDO = 'O servidor estava em repouso e está acordando. Na primeira vez isso pode levar até um minuto.'
 
 /** O token do link público de um relatório (#/r/<token>), ou null se o endereço é o da central. */
 function tokenDoRelatorio(): string | null {
@@ -42,8 +45,20 @@ function Central() {
   const [ocupado, setOcupado] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
   const [emTransicao, setEmTransicao] = useState(false)
+  const [demorando, setDemorando] = useState(false)
   const painelPronto = useRef(false)
   const tempoMinimo = useRef(false)
+  const esperandoServidor = iniciando || ocupado
+
+  // O backend do plano grátis dorme quando fica parado: se a resposta demora, a tela explica em vez de parecer travada.
+  useEffect(() => {
+    if (!esperandoServidor) return
+    const timer = window.setTimeout(() => setDemorando(true), AVISO_DE_DEMORA_MS)
+    return () => {
+      window.clearTimeout(timer)
+      setDemorando(false)
+    }
+  }, [esperandoServidor])
 
   useEffect(() => {
     if (!emTransicao) return
@@ -82,8 +97,9 @@ function Central() {
         }
       } catch (falha) {
         if (!ativo) return
-        if (!(falha instanceof ErroApi && falha.status === 401))
-          setErro('Não foi possível conectar à central. Verifique a conexão e tente novamente.')
+        // Sem sessão, a tela de login aparece: o servidor já vai acordando enquanto a pessoa digita.
+        if (falha instanceof ErroApi && falha.status === 401) acordarServidor()
+        else setErro('Não foi possível conectar à central. Verifique a conexão e tente novamente.')
       } finally {
         if (ativo) setIniciando(false)
       }
@@ -154,11 +170,17 @@ function Central() {
     }
   }
 
-  if (iniciando) return <div className="auth-loading" role="status">Preparando a central WXN…</div>
+  if (iniciando) return (
+    <div className="auth-loading" role="status">
+      Preparando a central WXN…
+      {demorando && <small>{SERVIDOR_ACORDANDO}</small>}
+    </div>
+  )
   if (!atendente) return (
     <LoginScreen
       loading={ocupado}
       error={erro}
+      aviso={demorando ? SERVIDOR_ACORDANDO : null}
       onLogin={DEMO_ATIVO ? entrarNaDemo : entrarComSenha}
     />
   )
