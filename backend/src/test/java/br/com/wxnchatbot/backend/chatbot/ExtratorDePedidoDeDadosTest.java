@@ -3,6 +3,11 @@ package br.com.wxnchatbot.backend.chatbot;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.YearMonth;
+import java.time.ZoneId;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
@@ -58,15 +63,56 @@ class ExtratorDePedidoDeDadosTest {
 			"mostra as vendas do último ano|12",
 			"relatório de vendas do semestre|6",
 			"gráfico de vendas do trimestre|3",
-			"como foram as vendas este mês?|2",
+			"gráfico de vendas do bimestre|2",
 			"relatório de vendas|6" })
 	void leOPeriodo(String mensagem, int meses) {
 		assertEquals(meses, extrator.extrair(mensagem).orElseThrow().meses());
 	}
 
 	@Test
+	void esteMesEhOMesAtualEscolhidoENaoOsUltimosDoisMeses() {
+		PedidoDeDados pedido = extrator.extrair("como foram as vendas este mês?").orElseThrow();
+
+		assertEquals(List.of(YearMonth.now(java.time.ZoneId.of("America/Sao_Paulo"))), pedido.mesesEspecificos());
+	}
+
+	@Test
 	void lerSemPistaAceitaSoOAssunto() {
 		assertEquals(AssuntoDosDados.NOTAS_FISCAIS, extrator.lerSemPista("as notas").assunto());
 		assertEquals(null, extrator.lerSemPista("tanto faz").assunto());
+	}
+
+	private static ExtratorDePedidoDeDados em(String instante) {
+		return new ExtratorDePedidoDeDados(Clock.fixed(Instant.parse(instante), ZoneId.of("America/Sao_Paulo")));
+	}
+
+	@Test
+	void mesesEscolhidosPeloNomePeloMesPassadoOuPeloMesAtual() {
+		ExtratorDePedidoDeDados emDezembro = em("2026-12-01T15:00:00Z");
+
+		assertEquals(List.of(YearMonth.of(2026, 2), YearMonth.of(2026, 11)),
+				emDezembro.mesesEspecificos("Agora compare o mês de novembro com o de fevereiro"));
+		assertEquals(List.of(YearMonth.of(2026, 11)), emDezembro.mesesEspecificos("me traz só as vendas do último mês"));
+		assertEquals(List.of(YearMonth.of(2026, 11)), emDezembro.mesesEspecificos("e o mês passado?"));
+		assertEquals(List.of(YearMonth.of(2026, 12)), emDezembro.mesesEspecificos("e deste mês?"));
+		assertEquals(List.of(YearMonth.of(2026, 3)), emDezembro.mesesEspecificos("e março?"));
+		assertEquals(List.of(YearMonth.of(2025, 2)), emDezembro.mesesEspecificos("as vendas de fevereiro de 2025"));
+		assertEquals(List.of(), emDezembro.mesesEspecificos("as vendas dos últimos dez meses"));
+	}
+
+	@Test
+	void mesSemAnoQueAindaNaoChegouEhODoAnoPassado() {
+		ExtratorDePedidoDeDados emJaneiro = em("2027-01-10T15:00:00Z");
+
+		assertEquals(List.of(YearMonth.of(2026, 11)), emJaneiro.mesesEspecificos("como foram as vendas de novembro"));
+		assertEquals(List.of(YearMonth.of(2026, 12)), emJaneiro.mesesEspecificos("o mês passado"));
+	}
+
+	@Test
+	void ultimoMesViraMesEscolhidoENaoOsUltimosDoisMeses() {
+		PedidoDeDados pedido = em("2026-12-01T15:00:00Z").extrair("me mostra as vendas do último mês").orElseThrow();
+
+		assertEquals(List.of(YearMonth.of(2026, 11)), pedido.mesesEspecificos());
+		assertEquals(0, ExtratorDePedidoDeDados.meses(Texto.normalizar("só o último mês")));
 	}
 }

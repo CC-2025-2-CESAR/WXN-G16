@@ -8,6 +8,10 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.YearMonth;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -43,6 +47,39 @@ class ClassificadorComLlmTest {
 		return List.of(new MensagemLlm(Papel.USUARIO, ultima));
 	}
 
+	/** O classificador em 1º de dezembro de 2026. */
+	private ClassificadorComLlm emDezembro() {
+		Clock relogio = Clock.fixed(Instant.parse("2026-12-01T15:00:00Z"), ZoneId.of("America/Sao_Paulo"));
+		return new ClassificadorComLlm(llm, new ClassificadorPorRegras(new ExtratorDeProtocolo()), JsonMapper.builder().build(),
+				new ExtratorDePedidoDeDados(relogio), relogio);
+	}
+
+	@Test
+	void mesesEscolhidosPelaLlmVemNoPedidoEMesNoFuturoVoltaUmAno() {
+		ResultadoIntencao resultado = emDezembro().interpretar("{\"intencao\":\"CONSULTAR_DADOS\",\"confianca\":0.9,"
+				+ "\"assunto\":\"VENDAS\",\"mesesEspecificos\":[\"2026-11\",\"2027-02\",\"ontem\"]}");
+
+		assertEquals(List.of(YearMonth.of(2026, 2), YearMonth.of(2026, 11)), resultado.dados().mesesEspecificos());
+	}
+
+	@Test
+	void umMesSoVindoComoMesesIgualAUmEhOMesPassado() {
+		ResultadoIntencao resultado = emDezembro().interpretar(
+				"{\"intencao\":\"CONSULTAR_DADOS\",\"confianca\":0.9,\"assunto\":\"VENDAS\",\"meses\":1}");
+
+		assertEquals(List.of(YearMonth.of(2026, 11)), resultado.dados().mesesEspecificos());
+	}
+
+	@Test
+	void quandoALlmEsqueceOsMesesAsPalavrasCompletam() {
+		when(llm.responderEmJson(any(), any(), any())).thenReturn(
+				"{\"intencao\":\"CONSULTAR_DADOS\",\"confianca\":0.9,\"assunto\":\"VENDAS\",\"meses\":2}");
+
+		ResultadoIntencao resultado = emDezembro().classificar(conversa("compare as vendas de novembro com as de fevereiro"));
+
+		assertEquals(List.of(YearMonth.of(2026, 2), YearMonth.of(2026, 11)), resultado.dados().mesesEspecificos());
+	}
+
 	@Test
 	void usaAIntencaoEAConfiancaQueALlmDevolve() {
 		when(llm.responderEmJson(any(), any(), any())).thenReturn("{\"intencao\":\"FORA_DE_ESCOPO\",\"confianca\":0.92}");
@@ -64,7 +101,11 @@ class ClassificadorComLlmTest {
 
 		@SuppressWarnings("unchecked")
 		ArgumentCaptor<List<MensagemLlm>> enviado = ArgumentCaptor.forClass(List.class);
-		verify(llm).responderEmJson(eq(ClassificadorComLlm.PROMPT), enviado.capture(), eq(ClassificadorComLlm.ESQUEMA));
+		ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
+		verify(llm).responderEmJson(prompt.capture(), enviado.capture(), eq(ClassificadorComLlm.ESQUEMA));
+		// O prompt leva a data de hoje: sem ela a LLM não sabe que mês é "o mês passado".
+		assertTrue(prompt.getValue().startsWith(ClassificadorComLlm.PROMPT));
+		assertTrue(prompt.getValue().contains("Hoje é "));
 		assertEquals(6, enviado.getValue().size());
 		assertEquals("mensagem 10", enviado.getValue().get(5).conteudo());
 		for (Intencao intencao : Intencao.values()) {

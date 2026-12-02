@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { curto, mesPorExtenso, valor, type Unidade } from './formatos';
+import { curto, nomeDoPonto, valor, type Unidade } from './formatos';
 
 export type Ponto = { mes: string; rotulo: string; valor: number };
 export type Serie = { nome: string; pontos: Ponto[] };
@@ -81,7 +81,7 @@ export function GraficoInterativo({ series, unidade, meta }: Props) {
               className={`grafico-mes ${ultimo ? 'ultimo' : ''} ${ativo === i ? 'ativo' : ''}`}
               tabIndex={0}
               role="button"
-              aria-label={`${mesPorExtenso(ponto.mes)}: ${valor(ponto.valor, unidade)}`}
+              aria-label={`${nomeDoPonto(ponto)}: ${valor(ponto.valor, unidade)}`}
               onMouseEnter={() => setAtivo(i)}
               onFocus={() => setAtivo(i)}
               onClick={() => setAtivo(i)}
@@ -119,7 +119,7 @@ export function GraficoInterativo({ series, unidade, meta }: Props) {
           style={{ left: `${((ESQUERDA + faixa * ativo + faixa / 2) / LARGURA) * 100}%` }}
           role="status"
         >
-          <strong>{mesPorExtenso(principal.pontos[ativo].mes)}</strong>
+          <strong>{nomeDoPonto(principal.pontos[ativo])}</strong>
           {series.map((serie) => (
             <span key={serie.nome}>
               {serie.nome}: <b>{valor(serie.pontos[ativo]?.valor ?? 0, unidade)}</b>
