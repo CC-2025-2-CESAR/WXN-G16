@@ -76,11 +76,40 @@ integração de notas") continua na consulta de demanda.
   pergunta qual.
 * **Formatos** (`FormatoDaResposta`): `GRAFICO` (PNG), `PLANILHA` (XLSX) e `PAINEL` (link). Os indicadores vão com
   gráfico, a não ser que o cliente peça só a planilha; o link do painel vai sempre; serviços contratados não têm gráfico.
-* **Período:** de 2 a 12 meses; 6 quando o cliente não diz.
+* **Período:** os últimos 2 a 12 meses (6 quando o cliente não diz) **ou meses escolhidos**: "só o mês passado", "as
+  vendas de março", "compare novembro com fevereiro" (até 6 meses). "Último mês" e "mês passado" são o mês anterior ao
+  atual; "este mês" é o atual; mês sem ano é o mais recente que não está no futuro. O Gemini devolve os meses em
+  `mesesEspecificos` (o prompt leva a data de hoje) e as regras completam o que ele esquecer.
+* **Comparação:** com meses escolhidos, a Lily busca só eles (gráfico, planilha e painel só com esses meses), diz o valor
+  de cada um e, com dois meses, a diferença em valor e em porcentagem, calculada no código. Mês no futuro ou mais antigo
+  que os 24 meses que a API guarda é avisado ("Não tenho dados de março de 2027").
+* **Continuação:** quem pede outro período sem repetir o assunto ("e do último ano?", "agora compare novembro com
+  fevereiro") continua no assunto do último relatório da conversa, mesmo que a mensagem tenha sido classificada como
+  dúvida. Frase longa que só cita um mês ("o sistema caiu em novembro, o que houve?") não conta.
 
-Os números vêm do portal do cliente (`PortalDoClienteGateway`; hoje a API simulada em `/mock/wxn/portal`, com valores
-fictícios que não mudam dentro do mês). A resposta leva os números exatos: se o Gemini mudar um número do rascunho, vale
-o rascunho.
+### Dados gerados na hora (com o Gemini)
+
+Com `CHATBOT_LLM=gemini`, quem responde o pedido de dados é o `GeradorDeRelatorioComLlm`: o Gemini gera na hora o dado
+que o cliente pediu, seja qual for (outra métrica, comparação, "por produto", "por região", previsão), num JSON com
+título, unidade, categorias e séries, e o código monta o relatório (gráfico, planilha e painel) com ele. Assim a
+conversa não fica presa aos assuntos e períodos que o código conhece.
+
+Para a Lily não se contradizer:
+
+* o que o portal já tem sobre o assunto (as vendas mês a mês, as faturas, a disponibilidade...) vai no prompt como
+  **dado oficial**, e o prompt manda usar esses valores e fazer detalhamentos somarem o total oficial;
+* o código confere: um mês que existe no portal fica com o valor de lá, mesmo que o Gemini tenha escrito outro;
+* o texto do Gemini só vai para o cliente se todos os números dele saírem dos dados (um valor, o total, a média, a
+  diferença ou a variação entre dois valores, a parte no total; "R$ 346 mil" arredondado também vale). Senão, o código
+  escreve o resumo a partir dos dados, e o texto sempre bate com o gráfico.
+
+Pedido vago demais vira uma pergunta ("Você quer ver as vendas, as faturas ou outro dado?"). Se o Gemini cair ou
+devolver algo inválido, a Lily usa a consulta de sempre, descrita acima. O painel público mostra "Comparativo" no lugar
+de "Mês a mês" quando o dado não é por mês.
+
+Os números oficiais vêm do portal do cliente (`PortalDoClienteGateway`; hoje a API simulada em `/mock/wxn/portal`, com
+valores fictícios que não mudam dentro do mês). Na consulta de sempre a resposta leva os números exatos: se o Gemini
+mudar um número do rascunho, vale o rascunho.
 
 O relatório fica guardado (tabela `relatorio`) com um token aleatório que vence em 30 dias. Quem tem o link vê, sem
 login, como num link compartilhado:

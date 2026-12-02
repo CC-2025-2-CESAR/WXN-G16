@@ -13,12 +13,16 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
+import java.time.Month;
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
 import br.com.wxnchatbot.backend.chatbot.DecisaoDoTurno.Encaminhar;
@@ -27,6 +31,7 @@ import br.com.wxnchatbot.backend.chatbot.DecisaoDoTurno.Responder;
 import br.com.wxnchatbot.backend.ferramenta.AssuntoDosDados;
 import br.com.wxnchatbot.backend.ferramenta.ConfirmacaoChamadoServico;
 import br.com.wxnchatbot.backend.ferramenta.ConsultaDeDadosFerramenta;
+import br.com.wxnchatbot.backend.ferramenta.GeradorDeRelatorioComLlm;
 import br.com.wxnchatbot.backend.ferramenta.ConsultaDemandaFerramenta;
 import br.com.wxnchatbot.backend.ferramenta.PedidoDeConfirmacao;
 import br.com.wxnchatbot.backend.ferramenta.PedidoDeDados;
@@ -43,8 +48,10 @@ import br.com.wxnchatbot.backend.model.Chatbot;
 import br.com.wxnchatbot.backend.model.Cliente;
 import br.com.wxnchatbot.backend.model.Conversa;
 import br.com.wxnchatbot.backend.model.Empresa;
+import br.com.wxnchatbot.backend.model.Mensagem;
 import br.com.wxnchatbot.backend.relatorio.ConteudoDoRelatorio;
 import br.com.wxnchatbot.backend.relatorio.FormatoDaResposta;
+import br.com.wxnchatbot.backend.relatorio.Relatorio;
 import br.com.wxnchatbot.backend.relatorio.RelatorioPreparado;
 import br.com.wxnchatbot.backend.service.ClassificadorUrgencia;
 
@@ -216,5 +223,119 @@ class RoteadorComDadosTest {
 		turno("quero falar com um atendente", ResultadoIntencao.certa(Intencao.FALAR_COM_HUMANO));
 
 		assertInstanceOf(Encaminhar.class, turno("atendente", ResultadoIntencao.certa(Intencao.FALAR_COM_HUMANO)));
+	}
+
+	// Continuação de um pedido de dados ("agora compare novembro com fevereiro", "e do último ano?")
+
+	/** A Lily acabou de mandar o relatório de vendas: como no orquestrador, ele vai junto da mensagem dela. */
+	private void lilyMandouORelatorioDeVendas() {
+		Mensagem daLily = conversa.adicionarMensagem(conversa.getChatbot(), "Aqui estão as vendas faturadas.");
+		Relatorio relatorio = mock(Relatorio.class);
+		when(relatorio.getAssunto()).thenReturn("VENDAS");
+		daLily.anexarRelatorio(relatorio);
+		historico.add(new MensagemLlm(Papel.ASSISTENTE, "Aqui estão as vendas faturadas."));
+		when(consultaDeDados.consultar(eq(EMPRESA.getId()), any())).thenReturn(new ResultadoConsultaDeDados.Indisponivel());
+	}
+
+	private PedidoDeDados pedidoConsultado() {
+		ArgumentCaptor<PedidoDeDados> pedido = ArgumentCaptor.forClass(PedidoDeDados.class);
+		verify(consultaDeDados).consultar(eq(EMPRESA.getId()), pedido.capture());
+		return pedido.getValue();
+	}
+
+	@Test
+	void comparacaoSemRepetirOAssuntoContinuaOPedidoAnteriorMesmoClassificadaComoDuvida() {
+		lilyMandouORelatorioDeVendas();
+
+		turno("agora compare o mês de novembro com o de fevereiro", ResultadoIntencao.certa(Intencao.DUVIDA));
+
+		PedidoDeDados pedido = pedidoConsultado();
+		assertEquals(AssuntoDosDados.VENDAS, pedido.assunto());
+		assertEquals(List.of(Month.FEBRUARY, Month.NOVEMBER), pedido.mesesEspecificos().stream().map(YearMonth::getMonth).toList());
+	}
+
+	@Test
+	void pedidoDeDadosSemAssuntoUsaOAssuntoDoRelatorioAnterior() {
+		lilyMandouORelatorioDeVendas();
+
+		turno("e do último ano completo?", ResultadoIntencao.dados(new PedidoDeDados(null, Set.of(), 12)));
+
+		PedidoDeDados pedido = pedidoConsultado();
+		assertEquals(AssuntoDosDados.VENDAS, pedido.assunto());
+		assertEquals(12, pedido.meses());
+	}
+
+	@Test
+	void soOMesPassadoDepoisDoRelatorioViraUmMesEscolhido() {
+		lilyMandouORelatorioDeVendas();
+
+		turno("só o mês passado", ResultadoIntencao.certa(Intencao.INCERTO));
+
+		PedidoDeDados pedido = pedidoConsultado();
+		assertEquals(AssuntoDosDados.VENDAS, pedido.assunto());
+		assertEquals(1, pedido.mesesEspecificos().size());
+	}
+
+	@Test
+	void fraseLongaQueSoCitaUmMesNaoViraPedidoDeDados() {
+		lilyMandouORelatorioDeVendas();
+		when(llm.responder(anyString(), any())).thenReturn("Vou verificar o que aconteceu.");
+
+		turno("o sistema caiu em novembro e até hoje ninguém me explicou o motivo", ResultadoIntencao.certa(Intencao.DUVIDA));
+
+		verify(consultaDeDados, never()).consultar(any(), any());
+	}
+
+	// Com a Gemini ligada, a Lily gera os dados na hora
+
+	@Test
+	void comAGeminiLigadaALilyUsaOsDadosGeradosNaHora() {
+		GeradorDeRelatorioComLlm gerador = mock(GeradorDeRelatorioComLlm.class);
+		roteador.usarGeradorDeRelatorio(gerador);
+		RelatorioPreparado preparado = new RelatorioPreparado("VENDAS",
+				new ConteudoDoRelatorio("Vendas por produto", null, "MOEDA", null, List.of(), List.of(), null),
+				Set.of(FormatoDaResposta.PAINEL));
+		when(gerador.gerar(eq(EMPRESA.getId()), any(), any())).thenReturn(Optional.of(
+				new GeradorDeRelatorioComLlm.RelatorioGerado("O ERP Gestão vendeu R$ 180.000,00.", preparado)));
+
+		DecisaoDoTurno decisao = turno("me mostra as vendas por produto",
+				ResultadoIntencao.dados(new PedidoDeDados(AssuntoDosDados.VENDAS)));
+
+		assertEquals(new Responder("O ERP Gestão vendeu R$ 180.000,00.", preparado), decisao);
+		verify(consultaDeDados, never()).consultar(any(), any());
+	}
+
+	@Test
+	void seAGeracaoFalharALilyUsaAConsultaDeSempre() {
+		GeradorDeRelatorioComLlm gerador = mock(GeradorDeRelatorioComLlm.class);
+		roteador.usarGeradorDeRelatorio(gerador);
+		when(gerador.gerar(any(), any(), any())).thenReturn(Optional.empty());
+		when(consultaDeDados.consultar(eq(EMPRESA.getId()), any())).thenReturn(new ResultadoConsultaDeDados.Indisponivel());
+
+		turno("me mostra as vendas", ResultadoIntencao.dados(new PedidoDeDados(AssuntoDosDados.VENDAS)));
+
+		verify(consultaDeDados).consultar(eq(EMPRESA.getId()), any());
+	}
+
+	@Test
+	void comAGeminiLigadaPorProdutoDepoisDoRelatorioContinuaOPedido() {
+		GeradorDeRelatorioComLlm gerador = mock(GeradorDeRelatorioComLlm.class);
+		roteador.usarGeradorDeRelatorio(gerador);
+		lilyMandouORelatorioDeVendas();
+		when(gerador.gerar(any(), any(), any())).thenReturn(Optional.of(new GeradorDeRelatorioComLlm.PerguntaAoCliente(
+				"De qual mês você quer ver por produto?")));
+
+		DecisaoDoTurno decisao = turno("e por produto?", ResultadoIntencao.certa(Intencao.DUVIDA));
+
+		assertEquals(new Responder("De qual mês você quer ver por produto?"), decisao);
+	}
+
+	@Test
+	void semRelatorioAntesUmMesSoltoNaoViraPedidoDeDados() {
+		when(llm.responder(anyString(), any())).thenReturn("Pode me contar mais?");
+
+		turno("e novembro?", ResultadoIntencao.certa(Intencao.DUVIDA));
+
+		verify(consultaDeDados, never()).consultar(any(), any());
 	}
 }

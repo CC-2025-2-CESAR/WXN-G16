@@ -1,17 +1,22 @@
 package br.com.wxnchatbot.backend.ferramenta;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import br.com.wxnchatbot.backend.integracao.wxn.Fatura;
@@ -40,23 +45,42 @@ public class ConsultaDeDadosFerramenta {
 
 	private static final Logger log = LoggerFactory.getLogger(ConsultaDeDadosFerramenta.class);
 
+	/** Quantos meses para trás a API da WXN guarda (o mês atual entra). Mês mais antigo que isso não tem dado. */
+	static final int JANELA_MAXIMA = 24;
+	private static final ZoneId FUSO = ZoneId.of("America/Sao_Paulo");
+
 	private final PortalDoClienteGateway portal;
 	private final GraficoPng grafico;
+	private final Clock relogio;
 
+	@Autowired
 	public ConsultaDeDadosFerramenta(PortalDoClienteGateway portal, GraficoPng grafico) {
+		this(portal, grafico, Clock.system(FUSO));
+	}
+
+	ConsultaDeDadosFerramenta(PortalDoClienteGateway portal, GraficoPng grafico, Clock relogio) {
 		this.portal = portal;
 		this.grafico = grafico;
+		this.relogio = relogio;
 	}
 
 	public ResultadoConsultaDeDados consultar(UUID empresaId, PedidoDeDados pedido) {
 		Objects.requireNonNull(empresaId, "empresaId é obrigatório");
 		AssuntoDosDados assunto = Objects.requireNonNull(pedido.assunto(), "o pedido precisa de um assunto");
 		Set<FormatoDaResposta> formatos = pedido.formatosParaEnviar(grafico.disponivel());
+		boolean escolheuMeses = pedido.temMesesEspecificos() && assunto != AssuntoDosDados.SERVICOS;
+		if (escolheuMeses && pedido.mesesEspecificos().stream().noneMatch(this::temDados)) {
+			return new ResultadoConsultaDeDados.ForaDoPeriodo(semDadosDe(pedido.mesesEspecificos()));
+		}
 		try {
 			Montado montado = switch (assunto) {
-				case FATURAS -> faturas(portal.faturas(empresaId, pedido.meses()));
+				case FATURAS -> escolheuMeses ? faturasDosMeses(empresaId, pedido.mesesEspecificos())
+						: faturas(portal.faturas(empresaId, pedido.meses()));
 				case SERVICOS -> servicos(portal.servicos(empresaId));
-				default -> indicador(assunto, portal.indicador(empresaId, assunto.indicador(), pedido.meses()));
+				default -> escolheuMeses
+						? indicadorDosMeses(assunto, portal.indicador(empresaId, assunto.indicador(), janela(pedido.mesesEspecificos())),
+								pedido.mesesEspecificos())
+						: indicador(assunto, portal.indicador(empresaId, assunto.indicador(), pedido.meses()));
 			};
 			if (!montado.conteudo().temGrafico()) {
 				formatos = formatos.stream().filter(f -> f != FormatoDaResposta.GRAFICO).collect(java.util.stream.Collectors.toSet());
@@ -242,6 +266,203 @@ public class ConsultaDeDadosFerramenta {
 		ConteudoDoRelatorio conteudo = new ConteudoDoRelatorio(indicador.titulo(), periodo, unidade, indicador.meta(), series,
 				destaques, new Tabela(colunas, linhas));
 		return new Montado(conteudo, rascunho.toString());
+	}
+
+	// ---------------------------------------------------------------------------------------------------------------
+	// Meses escolhidos ("só o mês passado", "compare novembro com fevereiro")
+	// ---------------------------------------------------------------------------------------------------------------
+
+	/** A API guarda o mês atual e os {@link #JANELA_MAXIMA} − 1 anteriores. */
+	private boolean temDados(YearMonth mes) {
+		YearMonth atual = YearMonth.now(relogio);
+		return !mes.isAfter(atual) && !mes.isBefore(atual.minusMonths(JANELA_MAXIMA - 1));
+	}
+
+	/** Quantos meses pedir à API para que o mais antigo dos escolhidos entre (ela conta do mês atual para trás). */
+	private int janela(List<YearMonth> escolhidos) {
+		YearMonth atual = YearMonth.now(relogio);
+		long meses = ChronoUnit.MONTHS.between(escolhidos.get(0), atual) + 1;
+		return (int) Math.max(1, Math.min(JANELA_MAXIMA, meses));
+	}
+
+	private String semDadosDe(List<YearMonth> meses) {
+		YearMonth atual = YearMonth.now(relogio);
+		return "Não tenho dados de " + listaDeMeses(meses) + ". Consigo mostrar os meses de "
+				+ FormatoBr.mesPorExtenso(atual.minusMonths(JANELA_MAXIMA - 1)) + " até " + FormatoBr.mesPorExtenso(atual) + ".";
+	}
+
+	/**
+	 * Só os meses escolhidos: o valor de cada um e, com dois meses, a diferença entre eles. Os números saem daqui, então
+	 * a LLM pode escrever a comparação sem fazer conta.
+	 */
+	private Montado indicadorDosMeses(AssuntoDosDados assunto, Indicador indicador, List<YearMonth> escolhidos) {
+		if (indicador.series().isEmpty()) {
+			throw new PortalIndisponivelException("A API da WXN devolveu o indicador " + indicador.codigo() + " sem dados");
+		}
+		Set<String> chaves = escolhidos.stream().map(YearMonth::toString).collect(Collectors.toSet());
+		List<Serie> series = indicador.series().stream()
+				.map(s -> new Serie(s.nome(), s.pontos().stream().filter(p -> chaves.contains(p.mes()))
+						.map(p -> new Ponto(p.mes(), FormatoBr.mesCurto(YearMonth.parse(p.mes())), p.valor())).toList()))
+				.toList();
+		List<Ponto> principal = series.get(0).pontos();
+		List<YearMonth> achados = principal.stream().map(p -> YearMonth.parse(p.mes())).toList();
+		List<YearMonth> faltando = escolhidos.stream().filter(m -> !achados.contains(m)).toList();
+		if (principal.isEmpty()) {
+			throw new PortalIndisponivelException("A API da WXN não devolveu os meses pedidos de " + indicador.codigo());
+		}
+		String unidade = indicador.unidade();
+		String quais = listaDeMeses(achados);
+		String subtitulo = capitalizar(quais);
+
+		StringBuilder rascunho = new StringBuilder();
+		List<Destaque> destaques = new ArrayList<>();
+		for (int i = 0; i < principal.size(); i++) {
+			String mes = FormatoBr.mesPorExtenso(achados.get(i));
+			rascunho.append(i == 0 ? "" : " ").append("Em ").append(mes).append(", ").append(fatoDoMes(assunto, series, i))
+					.append(".");
+			destaques.add(new Destaque(capitalizar(mes), FormatoBr.valor(medida(assunto, series, i), unidadeDaMedida(assunto, unidade)),
+					null));
+		}
+		if (assunto == AssuntoDosDados.DISPONIBILIDADE && indicador.meta() != null) {
+			rascunho.append(" A meta do contrato é ").append(FormatoBr.percentual(indicador.meta())).append(".");
+		}
+		if (principal.size() == 2) {
+			comparar(assunto, unidade, series, achados, rascunho, destaques);
+		} else if (principal.size() > 2) {
+			int maior = 0;
+			int menor = 0;
+			for (int i = 1; i < principal.size(); i++) {
+				maior = medida(assunto, series, i) > medida(assunto, series, maior) ? i : maior;
+				menor = medida(assunto, series, i) < medida(assunto, series, menor) ? i : menor;
+			}
+			rascunho.append(" O maior valor foi em ").append(FormatoBr.mesPorExtenso(achados.get(maior)))
+					.append(", e o menor em ").append(FormatoBr.mesPorExtenso(achados.get(menor))).append(".");
+		}
+		if (!faltando.isEmpty()) {
+			rascunho.append(" Não tenho dados de ").append(listaDeMeses(faltando)).append(".");
+		}
+
+		List<String> colunas = new ArrayList<>(List.of("Mês"));
+		series.forEach(s -> colunas.add(s.nome()));
+		boolean comMeta = assunto == AssuntoDosDados.DISPONIBILIDADE && indicador.meta() != null;
+		if (comMeta) {
+			colunas.add("Dentro da meta");
+		}
+		List<List<Celula>> linhas = new ArrayList<>();
+		for (int i = 0; i < principal.size(); i++) {
+			List<Celula> linha = new ArrayList<>(List.of(mes(principal.get(i))));
+			for (Serie serie : series) {
+				linha.add(Celula.numero(serie.pontos().get(i).valor(), unidade));
+			}
+			if (comMeta) {
+				linha.add(Celula.texto(principal.get(i).valor() >= indicador.meta() ? "Sim" : "Não"));
+			}
+			linhas.add(linha);
+		}
+		ConteudoDoRelatorio conteudo = new ConteudoDoRelatorio(indicador.titulo(), subtitulo, unidade, indicador.meta(), series,
+				destaques, new Tabela(colunas, linhas));
+		return new Montado(conteudo, rascunho.toString());
+	}
+
+	/** "as vendas faturadas foram de R$ 346.197,00", o fato de um mês, do jeito de cada assunto. */
+	private static String fatoDoMes(AssuntoDosDados assunto, List<Serie> series, int i) {
+		double primeira = series.get(0).pontos().get(i).valor();
+		double segunda = series.size() > 1 ? series.get(1).pontos().get(i).valor() : 0;
+		return switch (assunto) {
+			case VENDAS -> "as vendas faturadas foram de " + FormatoBr.moeda(primeira);
+			case DISPONIBILIDADE -> "a disponibilidade do sistema foi de " + FormatoBr.percentual(primeira);
+			case NOTAS_FISCAIS -> "foram emitidas " + FormatoBr.quantidade(primeira + segunda) + " notas fiscais, e "
+					+ FormatoBr.quantidade(segunda) + " foram rejeitadas";
+			case SINCRONIZACOES -> "foram " + FormatoBr.quantidade(primeira + segunda) + " sincronizações com o ERP, com "
+					+ FormatoBr.quantidade(segunda) + " falhas";
+			case CHAMADOS -> "foram abertos " + FormatoBr.quantidade(primeira) + " chamados de suporte e resolvidos "
+					+ FormatoBr.quantidade(segunda);
+			case USUARIOS -> "o portal teve " + FormatoBr.quantidade(primeira) + " usuários ativos";
+			default -> "o valor foi " + FormatoBr.quantidade(primeira);
+		};
+	}
+
+	/** O número que se compara de um mês para o outro: vendas, disponibilidade, notas emitidas, sincronizações... */
+	private static double medida(AssuntoDosDados assunto, List<Serie> series, int i) {
+		double primeira = series.get(0).pontos().get(i).valor();
+		double segunda = series.size() > 1 ? series.get(1).pontos().get(i).valor() : 0;
+		return switch (assunto) {
+			case NOTAS_FISCAIS, SINCRONIZACOES -> primeira + segunda;
+			default -> primeira;
+		};
+	}
+
+	private static String unidadeDaMedida(AssuntoDosDados assunto, String unidade) {
+		return assunto == AssuntoDosDados.NOTAS_FISCAIS || assunto == AssuntoDosDados.SINCRONIZACOES ? "QUANTIDADE" : unidade;
+	}
+
+	/** "vendeu R$ 76.197,00 a mais", "teve 120 notas emitidas a menos": a diferença dita do jeito de cada assunto. */
+	private static String fraseDaDiferenca(AssuntoDosDados assunto, String quanto, String sentido) {
+		return switch (assunto) {
+			case VENDAS -> "vendeu " + quanto + " " + sentido;
+			case NOTAS_FISCAIS -> "teve " + quanto + " notas emitidas " + sentido;
+			case SINCRONIZACOES -> "teve " + quanto + " sincronizações " + sentido;
+			case CHAMADOS -> "teve " + quanto + " chamados abertos " + sentido;
+			case USUARIOS -> "teve " + quanto + " usuários ativos " + sentido;
+			default -> "teve " + quanto + " " + sentido;
+		};
+	}
+
+	/**
+	 * Dois meses: quanto o mais recente teve a mais ou a menos que o outro, em valor e em porcentagem. A
+	 * disponibilidade, que já é porcentagem, só diz qual ficou acima (os dois valores já estão no texto).
+	 */
+	private static void comparar(AssuntoDosDados assunto, String unidade, List<Serie> series, List<YearMonth> meses,
+			StringBuilder rascunho, List<Destaque> destaques) {
+		String antes = FormatoBr.mesPorExtenso(meses.get(0));
+		String depois = FormatoBr.mesPorExtenso(meses.get(1));
+		double valorAntes = medida(assunto, series, 0);
+		double valorDepois = medida(assunto, series, 1);
+		double diferenca = valorDepois - valorAntes;
+		if (assunto == AssuntoDosDados.DISPONIBILIDADE) {
+			rascunho.append(diferenca == 0 ? " Os dois meses ficaram iguais."
+					: " A disponibilidade de " + depois + " ficou " + (diferenca > 0 ? "acima" : "abaixo") + " da de " + antes + ".");
+			return;
+		}
+		String unidadeDaDiferenca = unidadeDaMedida(assunto, unidade);
+		if (diferenca == 0) {
+			rascunho.append(" Os dois meses tiveram o mesmo resultado.");
+			destaques.add(new Destaque("Diferença", FormatoBr.valor(0, unidadeDaDiferenca), "igual a " + antes));
+			return;
+		}
+		String quanto = FormatoBr.valor(Math.abs(diferenca), unidadeDaDiferenca);
+		String sentido = diferenca > 0 ? "a mais" : "a menos";
+		rascunho.append(" Comparando, ").append(depois).append(" ").append(fraseDaDiferenca(assunto, quanto, sentido))
+				.append(" que ").append(antes);
+		String detalhe = "sobre " + antes;
+		if (valorAntes != 0) {
+			String porcento = FormatoBr.percentualCurto(Math.abs(diferenca) / Math.abs(valorAntes) * 100);
+			String variacao = (diferenca > 0 ? "alta" : "queda") + " de " + porcento;
+			rascunho.append(", ").append(variacao);
+			detalhe = variacao + " sobre " + antes;
+		}
+		rascunho.append(".");
+		destaques.add(new Destaque("Diferença", (diferenca > 0 ? "+" : "−") + quanto, detalhe));
+	}
+
+	/** As faturas das competências escolhidas. */
+	private Montado faturasDosMeses(UUID empresaId, List<YearMonth> escolhidos) {
+		Set<String> chaves = escolhidos.stream().map(YearMonth::toString).collect(Collectors.toSet());
+		return faturas(portal.faturas(empresaId, janela(escolhidos)).stream().filter(f -> chaves.contains(f.competencia()))
+				.toList());
+	}
+
+	/** "novembro de 2026", "fevereiro e novembro de 2026", "dezembro de 2025 e fevereiro de 2026". */
+	static String listaDeMeses(List<YearMonth> meses) {
+		List<String> partes = new ArrayList<>();
+		for (int i = 0; i < meses.size(); i++) {
+			YearMonth mes = meses.get(i);
+			boolean mesmoAnoDoProximo = i + 1 < meses.size() && meses.get(i + 1).getYear() == mes.getYear();
+			String extenso = FormatoBr.mesPorExtenso(mes);
+			partes.add(mesmoAnoDoProximo ? extenso.substring(0, extenso.indexOf(" de ")) : extenso);
+		}
+		return partes.size() == 1 ? partes.get(0)
+				: String.join(", ", partes.subList(0, partes.size() - 1)) + " e " + partes.get(partes.size() - 1);
 	}
 
 	// ---------------------------------------------------------------------------------------------------------------

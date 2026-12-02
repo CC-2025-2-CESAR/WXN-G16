@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { API_URL } from '../services/api';
 import { GraficoInterativo, type Serie } from './GraficoInterativo';
-import { data, type Unidade } from './formatos';
+import { data, ehMes, type Unidade } from './formatos';
 import './relatorio.css';
 
 type Celula = { texto: string; numero: number | null; formato: string };
@@ -95,6 +95,8 @@ export default function RelatorioPublico({ token }: { token: string }) {
 
 function Painel({ relatorio }: { relatorio: Relatorio }) {
   const { conteudo } = relatorio;
+  // Os dados que a Lily gera na hora podem ser por produto ou região, e não mês a mês.
+  const porMes = conteudo.series.every((serie) => serie.pontos.every((ponto) => ehMes(ponto.mes)));
   return (
     <main className="rel-conteudo">
       <section className="rel-cabecalho rel-surgir">
@@ -130,8 +132,8 @@ function Painel({ relatorio }: { relatorio: Relatorio }) {
 
       {conteudo.series.length > 0 && (
         <section className="rel-cartao rel-surgir" style={{ ['--i' as string]: 4 }}>
-          <h2>Mês a mês</h2>
-          <p className="rel-dica">Passe o mouse ou toque num mês para ver os valores.</p>
+          <h2>{porMes ? 'Mês a mês' : 'Comparativo'}</h2>
+          <p className="rel-dica">Passe o mouse ou toque {porMes ? 'num mês' : 'numa barra'} para ver os valores.</p>
           <GraficoInterativo series={conteudo.series} unidade={conteudo.unidade} meta={conteudo.meta} />
         </section>
       )}

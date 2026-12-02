@@ -16,4 +16,8 @@ public sealed interface ResultadoConsultaDeDados {
 	/** A API da WXN não respondeu. */
 	record Indisponivel() implements ResultadoConsultaDeDados {
 	}
+
+	/** Nenhum dos meses pedidos tem dados (estão no futuro ou antes do que a API guarda); a explicação já diz quais há. */
+	record ForaDoPeriodo(String explicacao) implements ResultadoConsultaDeDados {
+	}
 }
