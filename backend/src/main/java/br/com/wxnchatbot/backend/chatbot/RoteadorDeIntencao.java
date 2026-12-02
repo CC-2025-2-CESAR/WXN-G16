@@ -21,9 +21,11 @@ import br.com.wxnchatbot.backend.chatbot.DecisaoDoTurno.Encaminhar;
 import br.com.wxnchatbot.backend.chatbot.DecisaoDoTurno.Encerrar;
 import br.com.wxnchatbot.backend.chatbot.DecisaoDoTurno.Responder;
 import br.com.wxnchatbot.backend.chatbot.InterpretadorDeConfirmacao.Resposta;
+import br.com.wxnchatbot.backend.ferramenta.AssuntoDosDados;
 import br.com.wxnchatbot.backend.ferramenta.ConfirmacaoChamadoServico;
 import br.com.wxnchatbot.backend.ferramenta.ConsultaDeDadosFerramenta;
 import br.com.wxnchatbot.backend.ferramenta.ConsultaDemandaFerramenta;
+import br.com.wxnchatbot.backend.ferramenta.GeradorDeRelatorioComLlm;
 import br.com.wxnchatbot.backend.ferramenta.PedidoDeConfirmacao;
 import br.com.wxnchatbot.backend.ferramenta.PedidoDeDados;
 import br.com.wxnchatbot.backend.ferramenta.ResultadoAbertura;
@@ -42,6 +44,7 @@ import br.com.wxnchatbot.backend.llm.MensagemLlm.Papel;
 import br.com.wxnchatbot.backend.llm.PromptDaLily;
 import br.com.wxnchatbot.backend.model.Conversa;
 import br.com.wxnchatbot.backend.model.Mensagem;
+import br.com.wxnchatbot.backend.relatorio.Relatorio;
 import br.com.wxnchatbot.backend.model.NivelUrgencia;
 import br.com.wxnchatbot.backend.model.TipoRemetente;
 import br.com.wxnchatbot.backend.service.ClassificadorUrgencia;
@@ -127,6 +130,8 @@ public class RoteadorDeIntencao {
 	private final Map<UUID, Pendencia> pendencias = new ConcurrentHashMap<>();
 	/** Por que a Lily ofereceu o atendente (vai para o ticket se o cliente aceitar). */
 	private final Map<UUID, String> motivosDaProposta = new ConcurrentHashMap<>();
+	/** Só existe com a Gemini ligada; sem ele a Lily usa a consulta de sempre. */
+	private GeradorDeRelatorioComLlm gerador;
 
 	@Autowired
 	public RoteadorDeIntencao(ClassificadorDeIntencao classificador, ExtratorDeProtocolo extrator,
@@ -151,6 +156,12 @@ public class RoteadorDeIntencao {
 		this.portal = portal;
 		this.contextoDoCliente = contextoDoCliente;
 		this.urgencia = urgencia == null ? new ClassificadorUrgencia() : urgencia;
+	}
+
+	/** Com a Gemini ligada, a Lily gera os dados de qualquer pedido na hora (veja {@link GeradorDeRelatorioComLlm}). */
+	@Autowired(required = false)
+	void usarGeradorDeRelatorio(GeradorDeRelatorioComLlm gerador) {
+		this.gerador = gerador;
 	}
 
 	/** Sem as ferramentas de dados (painéis, lista de demandas, contexto do cliente): só as ferramentas de demanda. */
@@ -195,9 +206,15 @@ public class RoteadorDeIntencao {
 		boolean esperaDetalhes = pendente == Pendencia.DETALHES || anterior.equals(PEDIR_DETALHES);
 		boolean esperaAssunto = pendente == Pendencia.ASSUNTO_DOS_DADOS;
 		Rota rota = rotaDe(historico, texto, esperaProtocolo, esperaDetalhes, esperaAssunto);
+		if (rota.intencao() == Intencao.DUVIDA || rota.intencao() == Intencao.INCERTO) {
+			Optional<PedidoDeDados> continuacao = continuacaoDeDados(conversa, texto);
+			if (continuacao.isPresent()) {
+				rota = new Rota(Intencao.CONSULTAR_DADOS, null, continuacao.get());
+			}
+		}
 		return switch (rota.intencao()) {
 			case CONSULTAR_DEMANDA -> consultar(empresaId, conversa.getId(), texto, esperaProtocolo, historico);
-			case CONSULTAR_DADOS -> consultarDados(empresaId, conversa.getId(), rota.dados(), texto, historico);
+			case CONSULTAR_DADOS -> consultarDados(conversa, rota.dados(), texto, historico);
 			case ABRIR_CHAMADO -> abrirChamado(empresaId, conversa.getId(), texto, esperaDetalhes, rota.descricaoSuficiente(),
 					historico);
 			case DUVIDA -> responderDuvida(conversa, historico);
@@ -383,21 +400,37 @@ public class RoteadorDeIntencao {
 	// Dados da empresa (painéis, relatórios, faturas)
 	// ---------------------------------------------------------------------------------------------------------------
 
-	private DecisaoDoTurno consultarDados(UUID empresaId, UUID conversaId, PedidoDeDados pedido, String texto,
-			List<MensagemLlm> historico) {
+	/**
+	 * O assunto e o período vêm da classificação; o que faltar sai das palavras da mensagem. Sem assunto nenhum, vale o
+	 * do último relatório da conversa ("agora compare novembro com fevereiro" continua falando das vendas).
+	 */
+	private DecisaoDoTurno consultarDados(Conversa conversa, PedidoDeDados pedido, String texto, List<MensagemLlm> historico) {
 		PedidoDeDados lido = extratorDeDados.lerSemPista(texto);
 		PedidoDeDados efetivo = pedido == null ? lido : pedido;
 		if (efetivo.assunto() == null && lido.assunto() != null) {
 			efetivo = efetivo.comAssunto(lido.assunto());
 		}
+		if (!efetivo.temMesesEspecificos() && lido.temMesesEspecificos()) {
+			efetivo = efetivo.comMesesEspecificos(lido.mesesEspecificos());
+		}
 		if (efetivo.assunto() == null) {
-			pendencias.put(conversaId, Pendencia.ASSUNTO_DOS_DADOS);
+			Optional<AssuntoDosDados> doRelatorioAnterior = assuntoDoUltimoRelatorio(conversa);
+			if (doRelatorioAnterior.isPresent()) {
+				efetivo = efetivo.comAssunto(doRelatorioAnterior.get());
+			}
+		}
+		Optional<DecisaoDoTurno> gerado = gerarNaHora(conversa, efetivo, historico);
+		if (gerado.isPresent()) {
+			return gerado.get();
+		}
+		if (efetivo.assunto() == null) {
+			pendencias.put(conversa.getId(), Pendencia.ASSUNTO_DOS_DADOS);
 			return responder(Situacao.PEDIR_ASSUNTO_DOS_DADOS, PEDIR_ASSUNTO_DOS_DADOS, historico);
 		}
 		if (consultaDeDados == null) {
 			return responder(Situacao.DADOS_INDISPONIVEIS, DADOS_INDISPONIVEIS, historico);
 		}
-		return switch (consultaDeDados.consultar(empresaId, efetivo)) {
+		return switch (consultaDeDados.consultar(conversa.getEmpresa().getId(), efetivo)) {
 			case ResultadoConsultaDeDados.Encontrado encontrado -> new Responder(
 					redator.escrever(Situacao.DADOS_ENCONTRADOS, encontrado.rascunho(), historico), encontrado.relatorio());
 			case ResultadoConsultaDeDados.SemServico semServico -> responder(Situacao.DADOS_SEM_SERVICO,
@@ -406,7 +439,85 @@ public class RoteadorDeIntencao {
 					historico);
 			case ResultadoConsultaDeDados.Indisponivel indisponivel ->
 				responder(Situacao.DADOS_INDISPONIVEIS, DADOS_INDISPONIVEIS, historico);
+			case ResultadoConsultaDeDados.ForaDoPeriodo fora ->
+				responder(Situacao.DADOS_FORA_DO_PERIODO, fora.explicacao(), historico);
 		};
+	}
+
+	/** Palavras de quem pede para comparar períodos ("compare", "comparando", "comparação"). */
+	private static final List<String> PEDIDOS_DE_COMPARACAO = List.of("compare", "comparar", "compara", "comparando",
+			"comparacao", "comparativo", "comparado", "versus", "vs");
+	/** Mensagem curta que só muda o período ("e de fevereiro?", "só o mês passado") continua o pedido anterior. */
+	private static final int PALAVRAS_DE_UMA_CONTINUACAO = 6;
+	/** Até quantas mensagens para trás um relatório ainda é "o pedido anterior". */
+	private static final int MENSAGENS_DE_CONTEXTO_DOS_DADOS = 6;
+
+	/**
+	 * "Agora compare novembro com fevereiro", "e do último ano?", "só o mês passado": logo depois de um relatório, uma
+	 * mensagem que fala do período (meses, ano, comparação) continua o mesmo pedido de dados, com o mesmo assunto, mesmo
+	 * que a classificação tenha achado que é uma dúvida. Uma frase longa que só cita um mês ("o sistema caiu em novembro,
+	 * o que houve?") não conta: precisa pedir comparação ou ser curta.
+	 */
+	private Optional<PedidoDeDados> continuacaoDeDados(Conversa conversa, String texto) {
+		if (ultimoRelatorio(conversa).isEmpty()) {
+			return Optional.empty();
+		}
+		String normalizado = Texto.normalizar(texto);
+		PedidoDeDados lido = extratorDeDados.lerSemPista(texto);
+		boolean comparacao = PEDIDOS_DE_COMPARACAO.stream().anyMatch(p -> Texto.contemPalavra(normalizado, p));
+		boolean falaDoPeriodo = lido.temMesesEspecificos() || ExtratorDePedidoDeDados.meses(normalizado) > 0;
+		boolean detalhamento = gerador != null && DETALHAMENTO.matcher(normalizado).find();
+		boolean curta = Texto.quantidadeDePalavras(normalizado) <= PALAVRAS_DE_UMA_CONTINUACAO;
+		if (!(falaDoPeriodo || detalhamento) || !(comparacao || curta)) {
+			return Optional.empty();
+		}
+		Optional<AssuntoDosDados> anterior = assuntoDoUltimoRelatorio(conversa);
+		return Optional.of(lido.assunto() == null && anterior.isPresent() ? lido.comAssunto(anterior.get()) : lido);
+	}
+
+	/** "Por produto", "por região", "por filial": o mesmo dado, detalhado (só a geração na hora sabe fazer). */
+	private static final java.util.regex.Pattern DETALHAMENTO = java.util.regex.Pattern.compile(" por [a-z]{4,} ");
+
+	/**
+	 * Com a Gemini ligada, a Lily gera os dados na hora (veja {@link GeradorDeRelatorioComLlm}). Vazio quando não há
+	 * gerador, quando ele falha ou quando o texto dele é barrado pelo filtro de saída: aí vale a consulta de sempre.
+	 */
+	private Optional<DecisaoDoTurno> gerarNaHora(Conversa conversa, PedidoDeDados pedido, List<MensagemLlm> historico) {
+		if (gerador == null) {
+			return Optional.empty();
+		}
+		return gerador.gerar(conversa.getEmpresa().getId(), pedido, historico).flatMap(gerado -> switch (gerado) {
+			case GeradorDeRelatorioComLlm.RelatorioGerado relatorio -> FiltroDeSaida.seguro(relatorio.texto())
+					? Optional.<DecisaoDoTurno>of(new Responder(relatorio.texto(), relatorio.relatorio()))
+					: Optional.<DecisaoDoTurno>empty();
+			case GeradorDeRelatorioComLlm.PerguntaAoCliente pergunta -> FiltroDeSaida.seguro(pergunta.texto())
+					? Optional.<DecisaoDoTurno>of(new Responder(pergunta.texto()))
+					: Optional.<DecisaoDoTurno>empty();
+		});
+	}
+
+	/** O relatório mais recente que a Lily mandou nesta conversa, se foi há poucas mensagens. */
+	private static Optional<Relatorio> ultimoRelatorio(Conversa conversa) {
+		List<Mensagem> mensagens = conversa.getMensagens();
+		for (int i = mensagens.size() - 1; i >= Math.max(0, mensagens.size() - MENSAGENS_DE_CONTEXTO_DOS_DADOS); i--) {
+			Mensagem mensagem = mensagens.get(i);
+			if (mensagem.getTipoRemetente() == TipoRemetente.CHATBOT && mensagem.getRelatorio().isPresent()) {
+				return mensagem.getRelatorio();
+			}
+		}
+		return Optional.empty();
+	}
+
+	/** O assunto do relatório mais recente que a Lily mandou nesta conversa, se foi há poucas mensagens. */
+	private static Optional<AssuntoDosDados> assuntoDoUltimoRelatorio(Conversa conversa) {
+		return ultimoRelatorio(conversa).flatMap(relatorio -> {
+			try {
+				return Optional.of(AssuntoDosDados.valueOf(relatorio.getAssunto()));
+			} catch (IllegalArgumentException e) {
+				// Relatório gerado na hora sobre um dado que não é um dos assuntos fixos ("vendas por produto").
+				return Optional.empty();
+			}
+		});
 	}
 
 	// ---------------------------------------------------------------------------------------------------------------

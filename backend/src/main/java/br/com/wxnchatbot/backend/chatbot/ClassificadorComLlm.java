@@ -1,5 +1,11 @@
 package br.com.wxnchatbot.backend.chatbot;
 
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
@@ -16,6 +22,7 @@ import org.springframework.stereotype.Component;
 import br.com.wxnchatbot.backend.ferramenta.AssuntoDosDados;
 import br.com.wxnchatbot.backend.ferramenta.PedidoDeDados;
 import br.com.wxnchatbot.backend.llm.LlmClient;
+import br.com.wxnchatbot.backend.relatorio.FormatoBr;
 import br.com.wxnchatbot.backend.relatorio.FormatoDaResposta;
 import br.com.wxnchatbot.backend.llm.LlmIndisponivelException;
 import br.com.wxnchatbot.backend.llm.MensagemLlm;
@@ -35,6 +42,7 @@ public class ClassificadorComLlm implements ClassificadorDeIntencao {
 
 	private static final Logger log = LoggerFactory.getLogger(ClassificadorComLlm.class);
 	private static final int MENSAGENS_DE_CONTEXTO = 6;
+	private static final ZoneId FUSO = ZoneId.of("America/Sao_Paulo");
 
 	static final String PROMPT = """
 			Você classifica a intenção da última mensagem do cliente numa conversa de atendimento da WXN Tecnologia, empresa que desenvolve sistemas SaaS e soluções web e mobile sob medida, integra sistemas a ERPs (como o Protheus) e oferece nuvem e suporte. Responda somente com o JSON pedido.
@@ -47,9 +55,12 @@ public class ClassificadorComLlm implements ClassificadorDeIntencao {
 			- Se a mensagem for ambígua ou você não tiver certeza do que o cliente quer, escolha INCERTO.
 			- CONSULTAR_DEMANDA é só para quem quer saber o andamento ou o status de uma demanda ou chamado que já existe. Perguntas sobre o que é ou para que serve o protocolo, como acompanhar algo ou como o atendimento funciona são DUVIDA, mesmo que a frase use a palavra "protocolo" ou "status". Exemplos de DUVIDA: "para que serve esse protocolo?", "como eu uso esse número?", "como funciona o atendimento?". Exemplos de CONSULTAR_DEMANDA: "qual o andamento da WXN-2026-0001?", "meu chamado já foi resolvido?", "como está a demanda do relatório de vendas?".
 			- CONSULTAR_DADOS é para quem quer VER dados da própria empresa: painéis (dashboards), relatórios, gráficos, planilhas, indicadores, faturas e boletos, ou os serviços que contratou. Exemplos: "quero ver o dashboard de vendas", "me manda a planilha das notas fiscais do último trimestre", "como está a disponibilidade do sistema?", "segunda via do boleto", "quais serviços eu tenho contratados?". Relato de problema ("minha nota foi rejeitada", "a integração parou") NÃO é CONSULTAR_DADOS: é DUVIDA (quer ajuda) ou ABRIR_CHAMADO (quer registrar). Pergunta sobre o que a WXN oferece em geral ("quais serviços vocês têm?") é DUVIDA.
-			- Em CONSULTAR_DADOS, preencha "assunto" com um destes (só se o cliente disse qual dado quer):
+			- Pedido de qualquer outro número do negócio (vendas por produto ou por região, clientes novos, ticket médio, previsão) também é CONSULTAR_DADOS.
+			- Em CONSULTAR_DADOS, preencha "assunto" com um destes, o mais próximo do que o cliente pediu (vendas por produto = VENDAS); se nenhum combinar ou o cliente não disse, não preencha:
 			%s
 			  Preencha "formatos" só com o que o cliente pediu: GRAFICO (gráfico ou imagem), PLANILHA (planilha, Excel, exportar, baixar) e PAINEL (link, painel ou dashboard na web). Preencha "meses" com o período pedido, de 2 a 12 (último trimestre = 3, semestre = 6, último ano = 12); se ele não disse, não preencha.
+			  Se o cliente quer um mês só ou meses escolhidos ("só o último mês", "as vendas de março", "compare novembro com fevereiro"), preencha "mesesEspecificos" com cada mês no formato AAAA-MM e não preencha "meses". "Último mês" e "mês passado" são o mês anterior ao atual; "este mês" é o atual; um mês sem ano é o mais recente que não está no futuro. Numa comparação, ponha todos os meses comparados, inclusive o que veio do pedido anterior ("compare com fevereiro" logo depois de pedir novembro = novembro e fevereiro).
+			- Quem continua um pedido de dados sem repetir o assunto ("e do último ano?", "agora só o mês passado", "compare novembro com fevereiro") quer o mesmo dado de antes: escolha CONSULTAR_DADOS com o assunto do pedido anterior.
 			- Se o cliente pedir uma pessoa, um atendente ou falar com alguém da equipe, escolha FALAR_COM_HUMANO.
 			- ENCERRAR é para quem terminou: despedidas ("tchau", "até mais"), "era só isso", "pode encerrar", "não preciso de mais nada", um agradecimento sozinho ("obrigado!", "valeu") ou um problema resolvido ("deu certo, obrigado"). Responder "não" ou "não, obrigado" logo depois de a Lily perguntar se pode ajudar em mais alguma coisa também é ENCERRAR. Se a mensagem agradece mas traz outra pergunta, outro pedido ou diz que o problema continua ("obrigado, mas ainda não abre"), NÃO é ENCERRAR.
 			- Quem descreve um problema e pede ajuda para resolver ("não consigo entrar no sistema", "o relatório está com valor errado") é DUVIDA: a Lily tenta resolver antes de abrir chamado. Só é ABRIR_CHAMADO quando o cliente pede para registrar ou abrir um chamado, ou pede um serviço novo.
@@ -71,30 +82,44 @@ public class ClassificadorComLlm implements ClassificadorDeIntencao {
 					"assunto", Map.of("type", "string", "enum", Arrays.stream(AssuntoDosDados.values()).map(Enum::name).toList()),
 					"formatos", Map.of("type", "array", "items",
 							Map.of("type", "string", "enum", Arrays.stream(FormatoDaResposta.values()).map(Enum::name).toList())),
-					"meses", Map.of("type", "integer")),
+					"meses", Map.of("type", "integer"),
+					"mesesEspecificos", Map.of("type", "array", "items", Map.of("type", "string"))),
 			"required", List.of("intencao", "confianca"));
 
 	private final LlmClient llm;
 	private final ClassificadorPorRegras regras;
 	private final JsonMapper json;
 	private final ExtratorDePedidoDeDados dados;
+	private final Clock relogio;
 
 	@Autowired
 	public ClassificadorComLlm(LlmClient llm, ClassificadorPorRegras regras, JsonMapper json, ExtratorDePedidoDeDados dados) {
-		this.llm = llm;
-		this.regras = regras;
-		this.json = json;
-		this.dados = dados;
+		this(llm, regras, json, dados, Clock.system(FUSO));
 	}
 
 	public ClassificadorComLlm(LlmClient llm, ClassificadorPorRegras regras, JsonMapper json) {
 		this(llm, regras, json, new ExtratorDePedidoDeDados());
 	}
 
+	ClassificadorComLlm(LlmClient llm, ClassificadorPorRegras regras, JsonMapper json, ExtratorDePedidoDeDados dados,
+			Clock relogio) {
+		this.llm = llm;
+		this.regras = regras;
+		this.json = json;
+		this.dados = dados;
+		this.relogio = relogio;
+	}
+
+	/** O prompt com a data de hoje: sem ela a LLM não sabe que mês é "o mês passado" nem de que ano é "fevereiro". */
+	String promptDeHoje() {
+		LocalDate hoje = LocalDate.now(relogio);
+		return PROMPT + "\nHoje é " + FormatoBr.data(hoje) + " (mês atual: " + YearMonth.from(hoje) + ").";
+	}
+
 	@Override
 	public ResultadoIntencao classificar(List<MensagemLlm> conversa) {
 		try {
-			ResultadoIntencao resultado = interpretar(llm.responderEmJson(PROMPT, recortar(conversa), ESQUEMA));
+			ResultadoIntencao resultado = interpretar(llm.responderEmJson(promptDeHoje(), recortar(conversa), ESQUEMA));
 			return completarPedidoDeDados(resultado, ClassificadorPorRegras.ultimaDoCliente(conversa));
 		} catch (LlmIndisponivelException e) {
 			log.warn("LLM indisponível ao classificar a intenção, usando as regras: {}", e.getMessage());
@@ -119,7 +144,13 @@ public class ClassificadorComLlm implements ClassificadorDeIntencao {
 					formatos.add(lido);
 				}
 			}
-			pedido = new PedidoDeDados(assunto, formatos, raiz.path("meses").asInt(0));
+			int meses = raiz.path("meses").asInt(0);
+			List<YearMonth> escolhidos = mesesEspecificos(raiz.path("mesesEspecificos"));
+			// "Só o último mês" às vezes vem como meses = 1: é o mês passado.
+			if (escolhidos.isEmpty() && meses == 1) {
+				escolhidos = List.of(YearMonth.now(relogio).minusMonths(1));
+			}
+			pedido = new PedidoDeDados(assunto, formatos, meses, escolhidos);
 		}
 		return new ResultadoIntencao(intencao, confianca, detalhes.isBoolean() ? detalhes.asBoolean() : null, pedido);
 	}
@@ -134,8 +165,31 @@ public class ClassificadorComLlm implements ClassificadorDeIntencao {
 		Set<FormatoDaResposta> formatos = EnumSet.noneOf(FormatoDaResposta.class);
 		formatos.addAll(pedido.formatos());
 		formatos.addAll(dados.formatos(mensagem));
+		List<YearMonth> escolhidos = pedido.temMesesEspecificos() ? pedido.mesesEspecificos()
+				: dados.mesesEspecificos(mensagem);
 		return new ResultadoIntencao(resultado.intencao(), resultado.confianca(), resultado.descricaoSuficiente(),
-				new PedidoDeDados(assunto, formatos, pedido.meses()));
+				new PedidoDeDados(assunto, formatos, pedido.meses(), escolhidos));
+	}
+
+	/**
+	 * Os meses AAAA-MM que a LLM escolheu. Texto que não é mês é ignorado, e um mês no futuro (a LLM errou o ano de
+	 * "fevereiro") volta um ano: não há dado do futuro.
+	 */
+	private List<YearMonth> mesesEspecificos(JsonNode lista) {
+		YearMonth atual = YearMonth.now(relogio);
+		List<YearMonth> meses = new ArrayList<>();
+		for (JsonNode item : lista) {
+			try {
+				YearMonth mes = YearMonth.parse(item.asString("").strip());
+				while (mes.isAfter(atual)) {
+					mes = mes.minusYears(1);
+				}
+				meses.add(mes);
+			} catch (DateTimeParseException e) {
+				log.debug("A LLM devolveu um mês inválido: {}", item);
+			}
+		}
+		return meses;
 	}
 
 	private static <E extends Enum<E>> E lerEnum(Class<E> tipo, String valor) {

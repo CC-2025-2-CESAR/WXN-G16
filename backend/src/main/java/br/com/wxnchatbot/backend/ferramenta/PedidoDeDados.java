@@ -1,23 +1,39 @@
 package br.com.wxnchatbot.backend.ferramenta;
 
+import java.time.YearMonth;
 import java.util.EnumSet;
+import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 import br.com.wxnchatbot.backend.relatorio.FormatoDaResposta;
 
 /**
  * O que o cliente pediu para ver: o assunto (null quando ele não disse qual), os formatos que pediu (vazio = a Lily
- * escolhe) e quantos meses (de 2 a 12; 6 quando não disse).
+ * escolhe) e o período. O período é os últimos {@code meses} meses (de 2 a 12; 6 quando não disse) ou, quando o cliente
+ * escolhe meses ("só o mês passado", "compare novembro com fevereiro"), os {@code mesesEspecificos}, que valem no lugar
+ * dos últimos meses.
  */
-public record PedidoDeDados(AssuntoDosDados assunto, Set<FormatoDaResposta> formatos, int meses) {
+public record PedidoDeDados(AssuntoDosDados assunto, Set<FormatoDaResposta> formatos, int meses,
+		List<YearMonth> mesesEspecificos) {
 
 	public static final int MESES_PADRAO = 6;
 	static final int MESES_MINIMO = 2;
 	static final int MESES_MAXIMO = 12;
+	/** Mais meses que isso numa comparação vira uma lista comprida demais para o chat: ficam os mais recentes. */
+	public static final int MESES_ESPECIFICOS_MAXIMO = 6;
 
 	public PedidoDeDados {
 		formatos = formatos == null || formatos.isEmpty() ? Set.of() : Set.copyOf(formatos);
 		meses = meses <= 0 ? MESES_PADRAO : Math.max(MESES_MINIMO, Math.min(MESES_MAXIMO, meses));
+		List<YearMonth> ordenados = mesesEspecificos == null ? List.of()
+				: mesesEspecificos.stream().filter(Objects::nonNull).distinct().sorted().toList();
+		mesesEspecificos = ordenados.size() <= MESES_ESPECIFICOS_MAXIMO ? ordenados
+				: ordenados.subList(ordenados.size() - MESES_ESPECIFICOS_MAXIMO, ordenados.size());
+	}
+
+	public PedidoDeDados(AssuntoDosDados assunto, Set<FormatoDaResposta> formatos, int meses) {
+		this(assunto, formatos, meses, List.of());
 	}
 
 	public PedidoDeDados(AssuntoDosDados assunto) {
@@ -25,7 +41,16 @@ public record PedidoDeDados(AssuntoDosDados assunto, Set<FormatoDaResposta> form
 	}
 
 	public PedidoDeDados comAssunto(AssuntoDosDados outro) {
-		return new PedidoDeDados(outro, formatos, meses);
+		return new PedidoDeDados(outro, formatos, meses, mesesEspecificos);
+	}
+
+	public PedidoDeDados comMesesEspecificos(List<YearMonth> escolhidos) {
+		return new PedidoDeDados(assunto, formatos, meses, escolhidos);
+	}
+
+	/** O cliente escolheu meses (um só ou alguns para comparar), em vez de "os últimos meses". */
+	public boolean temMesesEspecificos() {
+		return !mesesEspecificos.isEmpty();
 	}
 
 	/**

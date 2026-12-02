@@ -34,3 +34,13 @@ export function mesPorExtenso(mes: string): string {
   return new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' })
     .format(new Date(Date.UTC(ano, numero - 1, 15)));
 }
+
+/** O ponto é um mês ("2026-11")? Os dados que a Lily gera na hora também podem ser produtos ou regiões. */
+export function ehMes(chave: string): boolean {
+  return /^\d{4}-\d{2}$/.test(chave);
+}
+
+/** O nome do ponto por extenso: "novembro de 2026" para mês; o próprio rótulo ("Produto A") para o resto. */
+export function nomeDoPonto(ponto: { mes: string; rotulo: string }): string {
+  return ehMes(ponto.mes) ? mesPorExtenso(ponto.mes) : ponto.rotulo;
+}

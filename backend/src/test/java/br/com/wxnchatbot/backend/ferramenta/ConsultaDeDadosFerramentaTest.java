@@ -5,10 +5,16 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -130,5 +136,89 @@ class ConsultaDeDadosFerramentaTest {
 				ferramenta.consultar(EMPRESA, new PedidoDeDados(AssuntoDosDados.VENDAS)));
 		assertEquals(new ResultadoConsultaDeDados.Indisponivel(),
 				ferramenta.consultar(EMPRESA, new PedidoDeDados(AssuntoDosDados.CHAMADOS)));
+	}
+
+	// Meses escolhidos ("só o mês passado", "compare novembro com fevereiro")
+
+	/** A ferramenta em 1º de dezembro de 2026. */
+	private ConsultaDeDadosFerramenta emDezembro() {
+		return new ConsultaDeDadosFerramenta(portal, grafico,
+				Clock.fixed(Instant.parse("2026-12-01T15:00:00Z"), ZoneId.of("America/Sao_Paulo")));
+	}
+
+	/** O que a API devolve de fevereiro a dezembro de 2026 (a janela de 11 meses que cobre fevereiro). */
+	private static Indicador vendasDesdeFevereiro() {
+		List<Indicador.Ponto> pontos = new ArrayList<>();
+		for (int mes = 2; mes <= 12; mes++) {
+			pontos.add(new Indicador.Ponto(String.format("2026-%02d", mes), mes == 2 ? 270_000 : mes == 11 ? 346_000 : 300_000));
+		}
+		return new Indicador("VENDAS", "Vendas faturadas no ERP", "MOEDA", null, List.of(new Indicador.Serie("Vendas", pontos)));
+	}
+
+	private static PedidoDeDados vendasDe(YearMonth... meses) {
+		return new PedidoDeDados(AssuntoDosDados.VENDAS).comMesesEspecificos(List.of(meses));
+	}
+
+	@Test
+	void comparaDoisMesesEscolhidosComADiferencaEmValorEEmPorcentagem() {
+		when(portal.indicador(EMPRESA, "VENDAS", 11)).thenReturn(vendasDesdeFevereiro());
+
+		ResultadoConsultaDeDados.Encontrado encontrado = assertInstanceOf(ResultadoConsultaDeDados.Encontrado.class,
+				emDezembro().consultar(EMPRESA, vendasDe(YearMonth.of(2026, 11), YearMonth.of(2026, 2))));
+
+		assertEquals("Em fevereiro de 2026, as vendas faturadas foram de R$ 270.000,00. Em novembro de 2026, as vendas "
+				+ "faturadas foram de R$ 346.000,00. Comparando, novembro de 2026 vendeu R$ 76.000,00 a mais que fevereiro "
+				+ "de 2026, alta de 28,1%. Mandei o gráfico e o link do painel completo.", encontrado.rascunho());
+		ConteudoDoRelatorio conteudo = encontrado.relatorio().conteudo();
+		assertEquals("Fevereiro e novembro de 2026", conteudo.subtitulo());
+		assertEquals(List.of("2026-02", "2026-11"),
+				conteudo.series().get(0).pontos().stream().map(ConteudoDoRelatorio.Ponto::mes).toList());
+		assertEquals("Diferença", conteudo.destaques().get(2).rotulo());
+		assertEquals("+R$ 76.000,00", conteudo.destaques().get(2).valor());
+		assertEquals(2, conteudo.tabela().linhas().size());
+	}
+
+	@Test
+	void umMesSoTrazOValorDaqueleMes() {
+		when(portal.indicador(EMPRESA, "VENDAS", 2)).thenReturn(vendasDesdeFevereiro());
+
+		ResultadoConsultaDeDados.Encontrado encontrado = assertInstanceOf(ResultadoConsultaDeDados.Encontrado.class,
+				emDezembro().consultar(EMPRESA, vendasDe(YearMonth.of(2026, 11))));
+
+		assertEquals("Em novembro de 2026, as vendas faturadas foram de R$ 346.000,00. Mandei o gráfico e o link do painel "
+				+ "completo.", encontrado.rascunho());
+		assertEquals("Novembro de 2026", encontrado.relatorio().conteudo().subtitulo());
+	}
+
+	@Test
+	void mesQueAindaNaoChegouNaoTemDadosENemConsultaAApi() {
+		ResultadoConsultaDeDados.ForaDoPeriodo fora = assertInstanceOf(ResultadoConsultaDeDados.ForaDoPeriodo.class,
+				emDezembro().consultar(EMPRESA, vendasDe(YearMonth.of(2027, 3))));
+
+		assertEquals("Não tenho dados de março de 2027. Consigo mostrar os meses de janeiro de 2025 até dezembro de 2026.",
+				fora.explicacao());
+		verifyNoInteractions(portal);
+	}
+
+	@Test
+	void mesSemDadoNumPedidoComOutroMesFicaAvisadoNoTexto() {
+		when(portal.indicador(EMPRESA, "VENDAS", 11)).thenReturn(vendasDesdeFevereiro());
+
+		ResultadoConsultaDeDados.Encontrado encontrado = assertInstanceOf(ResultadoConsultaDeDados.Encontrado.class,
+				emDezembro().consultar(EMPRESA, vendasDe(YearMonth.of(2026, 2), YearMonth.of(2027, 3))));
+
+		assertEquals("Em fevereiro de 2026, as vendas faturadas foram de R$ 270.000,00. Não tenho dados de março de 2027. "
+				+ "Mandei o gráfico e o link do painel completo.", encontrado.rascunho());
+		assertEquals(1, encontrado.relatorio().conteudo().series().get(0).pontos().size());
+	}
+
+	@Test
+	void listaDeMesesJuntaOAnoQuandoEOMesmo() {
+		assertEquals("fevereiro e novembro de 2026",
+				ConsultaDeDadosFerramenta.listaDeMeses(List.of(YearMonth.of(2026, 2), YearMonth.of(2026, 11))));
+		assertEquals("dezembro de 2025 e fevereiro de 2026",
+				ConsultaDeDadosFerramenta.listaDeMeses(List.of(YearMonth.of(2025, 12), YearMonth.of(2026, 2))));
+		assertEquals("agosto, setembro e outubro de 2026", ConsultaDeDadosFerramenta.listaDeMeses(
+				List.of(YearMonth.of(2026, 8), YearMonth.of(2026, 9), YearMonth.of(2026, 10))));
 	}
 }
