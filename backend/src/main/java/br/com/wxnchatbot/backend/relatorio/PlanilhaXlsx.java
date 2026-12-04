@@ -31,6 +31,7 @@ public class PlanilhaXlsx {
 	private static final int ESTILO_TITULO = 5;
 	private static final int ESTILO_SUBTITULO = 6;
 	private static final int ESTILO_NEGRITO = 7;
+	private static final int ESTILO_QUANTIDADE_COM_CASAS = 8;
 
 	private static final String CONTENT_TYPES = """
 			<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -74,14 +75,15 @@ public class PlanilhaXlsx {
 			<fill><patternFill patternType="solid"><fgColor rgb="FFDCE8FF"/><bgColor indexed="64"/></patternFill></fill></fills>\
 			<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>\
 			<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>\
-			<cellXfs count="8"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>\
+			<cellXfs count="9"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>\
 			<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>\
 			<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>\
 			<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>\
 			<xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>\
 			<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>\
 			<xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1"/>\
-			<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>\
+			<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>\
+			<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>\
 			<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>""";
 
 	public byte[] gerar(ConteudoDoRelatorio conteudo) {
@@ -177,7 +179,7 @@ public class PlanilhaXlsx {
 		int estilo = switch (celula.formato()) {
 			case "MOEDA" -> ESTILO_MOEDA;
 			case "PERCENTUAL" -> ESTILO_PERCENTUAL;
-			default -> ESTILO_QUANTIDADE;
+			default -> FormatoBr.temCasas(celula.numero()) ? ESTILO_QUANTIDADE_COM_CASAS : ESTILO_QUANTIDADE;
 		};
 		return "<c r=\"" + referencia(coluna, linha) + "\" s=\"" + estilo + "\"><v>"
 				+ BigDecimal.valueOf(celula.numero()).toPlainString() + "</v></c>";

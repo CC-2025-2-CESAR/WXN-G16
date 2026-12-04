@@ -53,7 +53,8 @@ final class Texto {
 		return simples.isEmpty() ? 0 : simples.split(" ").length;
 	}
 
-	private static boolean temNegacaoAntes(String normalizado, int posicao) {
+	/** Há um "não", "sem", "nem" ou "nunca" nas 3 palavras antes desta posição do texto normalizado? */
+	static boolean temNegacaoAntes(String normalizado, int posicao) {
 		String antes = normalizado.substring(0, posicao).strip();
 		if (antes.isEmpty()) {
 			return false;

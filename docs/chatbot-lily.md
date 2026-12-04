@@ -104,8 +104,7 @@ Para a Lily não se contradizer:
   escreve o resumo a partir dos dados, e o texto sempre bate com o gráfico.
 
 Pedido vago demais vira uma pergunta ("Você quer ver as vendas, as faturas ou outro dado?"). Se o Gemini cair ou
-devolver algo inválido, a Lily usa a consulta de sempre, descrita acima. O painel público mostra "Comparativo" no lugar
-de "Mês a mês" quando o dado não é por mês.
+devolver algo inválido, a Lily usa a consulta de sempre, descrita acima.
 
 Os números oficiais vêm do portal do cliente (`PortalDoClienteGateway`; hoje a API simulada em `/mock/wxn/portal`, com
 valores fictícios que não mudam dentro do mês). Na consulta de sempre a resposta leva os números exatos: se o Gemini
@@ -116,15 +115,51 @@ login, como num link compartilhado:
 
 | Endereço | O que é |
 |---|---|
-| `#/r/{token}` (frontend) | O painel: gráfico interativo, tabela e botões para baixar |
-| `GET /api/publico/relatorios/{token}` | Os dados do painel, em JSON |
-| `GET /api/publico/relatorios/{token}/grafico.png` | O gráfico em imagem |
+| `#/r/{token}` (frontend) | O painel: gráfico interativo (com os botões "Ver como"), tabela e botões para baixar |
+| `GET /api/publico/relatorios/{token}` | Os dados do painel, em JSON (com `tipoDeGrafico`, `tiposPossiveis` e `emSequencia`) |
+| `GET /api/publico/relatorios/{token}/grafico.png` | O gráfico em imagem; com `?tipo=PIZZA`, em outro desenho que sirva aos dados |
 | `GET /api/publico/relatorios/{token}/planilha/{nome}.xlsx` | A planilha |
 
 Cada canal entrega do seu jeito: o **Telegram** manda o gráfico como foto, a planilha como documento e um botão "Abrir
-painel completo"; o **WhatsApp pelo Twilio** manda o link do painel no texto e o gráfico e a planilha como mídia (o
-Twilio baixa os arquivos pelo endereço público do backend); a **API de chat** devolve a lista `anexos`, e o painel do
-atendente mostra os mesmos anexos na conversa.
+painel completo" (se a foto ou a planilha não sair, a Lily avisa e aponta o painel); o **WhatsApp pelo Twilio** manda o
+link do painel no texto e o gráfico e a planilha como mídia (o Twilio baixa os arquivos pelo endereço público do
+backend); a **API de chat** devolve a lista `anexos`, e o painel do atendente mostra os mesmos anexos na conversa.
+
+### O desenho do gráfico
+
+O gráfico tem seis desenhos (`TipoDeGrafico`). Sem pedido do cliente, a Lily escolhe pelo formato dos dados:
+
+| Desenho | Quando a Lily escolhe sozinha |
+|---|---|
+| Número | Um valor só ("as vendas de novembro"): o número grande e, em cartões menores, a meta e as outras séries |
+| Comparação | Dois valores de uma série ("compare novembro com fevereiro"): a diferença em destaque e uma barra para cada |
+| Barras | Até 6 meses ou semanas; também nomes com mais de uma série ou com valor negativo |
+| Linha | Mais de 6 meses ou semanas, ou porcentagem no tempo: 98% a 100% pede um eixo que não começa no zero, e barra cortada engana o olho |
+| Ranking | Nomes (produtos, regiões), do maior para o menor |
+| Pizza | Nunca no automático: só quando o cliente pede (ou o Gemini sugere), e só com partes de um total (valores que se somam, ou porcentagens que fecham 100%) |
+
+* **Pedir no chat:** "em pizza", "gráfico de linha", "ranking", "do maior para o menor"
+  (`ExtratorDePedidoDeDados.tipoDeGrafico`). "Linha", "barras" e "pizza" só contam perto de palavras de gráfico: "linha
+  de produto", "código de barras" e "vendas de pizza" não pedem desenho. Com dois citados vale o último ("troca a pizza
+  por barras"); o negado e o que vem depois de "em vez de" não contam.
+* **Trocar depois:** logo depois de um relatório, uma mensagem curta ("e em pizza?", "outro gráfico", "mostra de outro
+  jeito") manda os mesmos dados no outro desenho, sem LLM e sem gerar números de novo
+  (`RoteadorDeIntencao.trocarDeGrafico`). "Outro gráfico" passa para o próximo da lista: o automático primeiro, depois
+  os que mais combinam (no tempo, linha e barras; com nomes, ranking e barras). Outro assunto, outro período, um
+  detalhamento ("em pizza por região") ou a planilha fazem um pedido novo.
+* **Desenho que não serve:** a Lily não distorce o dado (pizza de porcentagens que não somam 100%, linha ligando
+  produtos). Na troca, ela explica o motivo e oferece os que servem; no pedido junto com os dados, manda no automático e
+  avisa ("Esse dado não fica bem em pizza, então mandei em barras").
+* **Com o Gemini:** o JSON gerado traz `grafico`, a sugestão de desenho. Vale o pedido do cliente; sem pedido, a
+  sugestão, se servir aos dados ("barras" conta como "tanto faz"); senão, o automático.
+* **No painel da web:** os botões "Ver como" trocam o desenho na hora, entre os que servem aos dados, e "Baixar imagem
+  do gráfico" baixa no desenho que está na tela (`grafico.png?tipo=...`). O JSON público traz `tipoDeGrafico` (o
+  desenho do relatório), `tiposPossiveis` (os que servem, o automático primeiro) e `emSequencia` (os pontos seguem o
+  tempo, e o mais recente vem destacado).
+
+O desenho fica guardado no conteúdo do relatório; os relatórios de antes dele usam o automático. A imagem (`GraficoPng`)
+e o painel (`frontend/src/relatorio/graficos/`) desenham os seis com as mesmas regras de escala, cor e formato de
+número, para a foto do chat e o painel mostrarem a mesma coisa.
 
 ## Base de conhecimento (RAG)
 

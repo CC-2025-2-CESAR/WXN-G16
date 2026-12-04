@@ -5,7 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import javax.imageio.ImageIO;
@@ -28,7 +31,7 @@ class GraficoPngTest {
 	}
 
 	@Test
-	void desenhaUmPngDe1200Por675() throws Exception {
+	void desenhaUmPngQuadradoDe1080() throws Exception {
 		ConteudoDoRelatorio vendas = new ConteudoDoRelatorio("Vendas faturadas", "Janeiro a junho de 2026", "MOEDA", null,
 				List.of(serie("Vendas", 210_000, 198_000, 236_000, 228_000, 251_000, 268_000)), null, null);
 
@@ -55,6 +58,31 @@ class GraficoPngTest {
 	}
 
 	@Test
+	void desenhaCadaTipoQueServeAosDadosSemCairNoDesenhoDeReserva() throws Exception {
+		ConteudoDoRelatorio meses = new ConteudoDoRelatorio("Vendas faturadas", "Janeiro a junho de 2026", "MOEDA", null,
+				List.of(serie("Vendas", 210_000, 198_000, 236_000, 228_000, 251_000, 268_000)), null, null);
+		ConteudoDoRelatorio regioes = new ConteudoDoRelatorio("Vendas por região", null, "MOEDA", null, List.of(new Serie("Vendas",
+				List.of(new Ponto("c1", "Nordeste", 120_000), new Ponto("c2", "Sudeste", 150_000), new Ponto("c3", "Sul", 76_197)))),
+				null, null);
+		ConteudoDoRelatorio doisMeses = new ConteudoDoRelatorio("Vendas", null, "MOEDA", null,
+				List.of(serie("Vendas", 253_209, 346_197)), null, null);
+		ConteudoDoRelatorio umMes = new ConteudoDoRelatorio("Vendas de junho", null, "MOEDA", null,
+				List.of(serie("Vendas", 268_000)), null, null);
+
+		for (ConteudoDoRelatorio conteudo : List.of(meses, regioes, doisMeses, umMes)) {
+			// Um desenho que falha cai nas barras (a reserva): cada tipo tem de dar uma imagem diferente das outras.
+			Map<TipoDeGrafico, byte[]> imagens = new LinkedHashMap<>();
+			for (TipoDeGrafico tipo : TipoDeGrafico.possiveis(conteudo)) {
+				byte[] png = grafico.desenhar(conteudo.comTipo(tipo)).orElseThrow();
+				assertEquals(GraficoPng.LARGURA, ImageIO.read(new ByteArrayInputStream(png)).getWidth(), tipo + " em " + conteudo.titulo());
+				imagens.values().forEach(outra -> assertTrue(!Arrays.equals(outra, png), tipo + " igual a outro em " + conteudo.titulo()));
+				imagens.put(tipo, png);
+			}
+			assertTrue(!imagens.isEmpty(), conteudo.titulo());
+		}
+	}
+
+	@Test
 	void relatorioSemSerieNaoTemGrafico() {
 		ConteudoDoRelatorio servicos = new ConteudoDoRelatorio("Serviços", null, null, null, List.of(), null, null);
 
@@ -63,9 +91,9 @@ class GraficoPngTest {
 
 	@Test
 	void tetoDoEixoEhRedondoEComFolga() {
-		assertEquals(300_000, GraficoPng.redondo(268_000, 0));
-		assertEquals(20, GraficoPng.redondo(18, 0));
-		assertEquals(2_000, GraficoPng.redondo(1_620, 0));
-		assertEquals(60, GraficoPng.redondo(47, 0));
+		assertEquals(300_000, Escala.redondo(268_000));
+		assertEquals(20, Escala.redondo(18));
+		assertEquals(2_000, Escala.redondo(1_620));
+		assertEquals(60, Escala.redondo(47));
 	}
 }

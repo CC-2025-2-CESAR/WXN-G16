@@ -22,12 +22,20 @@ public final class FormatoBr {
 	private FormatoBr() {
 	}
 
+	/** O sinal vem antes do "R$", como se escreve aqui ("-R$ 8,50"). */
 	public static String moeda(double valor) {
-		return "R$ " + novo("#,##0.00").format(BigDecimal.valueOf(valor).setScale(2, RoundingMode.HALF_UP));
+		BigDecimal arredondado = BigDecimal.valueOf(valor).setScale(2, RoundingMode.HALF_UP);
+		return (arredondado.signum() < 0 ? "-" : "") + "R$ " + novo("#,##0.00").format(arredondado.abs());
 	}
 
 	public static String moeda(BigDecimal valor) {
 		return moeda(valor.doubleValue());
+	}
+
+	/** Para rótulo apertado de valor pequeno: "R$ 8.611" diz mais que "R$ 8,6 mil", no mesmo espaço. */
+	static String moedaSemCentavos(double valor) {
+		long inteiro = Math.round(Math.abs(valor));
+		return (valor < 0 && inteiro > 0 ? "-" : "") + "R$ " + novo("#,##0").format(inteiro);
 	}
 
 	/** {@code valor} já em pontos percentuais (99,85 = 99,85%). */
@@ -40,8 +48,19 @@ public final class FormatoBr {
 		return novo("#,##0.0").format(valor) + "%";
 	}
 
+	/** A distância entre duas porcentagens: de 99,31% para 99,78% são "0,47 p.p.". */
+	public static String pontosPercentuais(double valor) {
+		return novo("#,##0.0#").format(valor) + " p.p.";
+	}
+
+	/** Inteiro, a não ser que as casas façam falta: "1.290" notas emitidas, mas nota média "4,7". */
 	public static String quantidade(double valor) {
-		return novo("#,##0").format(Math.round(valor));
+		return temCasas(valor) ? novo("#,##0.##").format(valor) : novo("#,##0").format(Math.round(valor));
+	}
+
+	/** De 100 para cima, a casa decimal de uma quantidade só atrapalha a leitura. */
+	static boolean temCasas(double valor) {
+		return Math.abs(valor) < 100 && Math.abs(valor - Math.rint(valor)) >= 0.005;
 	}
 
 	/** O valor de um indicador na unidade dele. */
@@ -58,18 +77,25 @@ public final class FormatoBr {
 		if ("PERCENTUAL".equals(unidade)) {
 			return percentual(valor);
 		}
-		String prefixo = "MOEDA".equals(unidade) ? "R$ " : "";
 		double absoluto = Math.abs(valor);
-		if (absoluto >= 1_000_000) {
-			return prefixo + novo("#,##0.#").format(valor / 1_000_000) + " mi";
+		boolean moeda = "MOEDA".equals(unidade);
+		String prefixo = (valor < 0 ? "-" : "") + (moeda ? "R$ " : "");
+		// As viradas contam o arredondamento: 999.700 já é "1 mi", e não "1.000 mil".
+		if (absoluto >= 999_500) {
+			return prefixo + novo("#,##0.#").format(absoluto / 1_000_000) + " mi";
 		}
-		if (absoluto >= 10_000) {
-			return prefixo + novo("#,##0").format(valor / 1_000) + " mil";
+		if (absoluto >= 9_950) {
+			return prefixo + novo("#,##0").format(absoluto / 1_000) + " mil";
 		}
 		if (absoluto >= 1_000) {
-			return prefixo + novo("#,##0.#").format(valor / 1_000) + " mil";
+			return prefixo + novo("#,##0.#").format(absoluto / 1_000) + " mil";
 		}
-		return prefixo + novo("#,##0").format(valor);
+		return prefixo + (moeda && temCasas(absoluto) ? novo("#,##0.00").format(absoluto) : quantidade(absoluto));
+	}
+
+	/** Só o número, com até tantas casas ("346", "9,8"), para quando a unidade já está escrita em outro lugar. */
+	static String numero(double valor, int casas) {
+		return novo("#,##0" + (casas > 0 ? "." + "#".repeat(casas) : "")).format(valor);
 	}
 
 	/** "jun/26". */

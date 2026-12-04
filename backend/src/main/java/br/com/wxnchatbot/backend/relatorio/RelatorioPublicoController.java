@@ -2,6 +2,7 @@ package br.com.wxnchatbot.backend.relatorio;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 import org.springframework.http.CacheControl;
@@ -14,6 +15,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -32,9 +34,14 @@ public class RelatorioPublicoController {
 		this.relatorios = relatorios;
 	}
 
-	/** O que o painel web mostra. */
+	/**
+	 * O que o painel web mostra. {@code tipoDeGrafico} é o desenho que vale para estes dados (o escolhido ou o automático) e
+	 * {@code tiposPossiveis}, os que o painel pode oferecer para trocar (vazios num relatório sem gráfico).
+	 * {@code emSequencia} diz se os pontos seguem a ordem do tempo (meses, semanas): aí o mais recente vem destacado.
+	 */
 	public record RelatorioPublico(String titulo, String assunto, ConteudoDoRelatorio conteudo, String grafico,
-			String planilha, Instant criadoEm, Instant expiraEm) {
+			String planilha, Instant criadoEm, Instant expiraEm, TipoDeGrafico tipoDeGrafico,
+			List<TipoDeGrafico> tiposPossiveis, boolean emSequencia) {
 	}
 
 	@GetMapping("/{token}")
@@ -46,15 +53,23 @@ public class RelatorioPublicoController {
 		Relatorio relatorio = achado.get();
 		ConteudoDoRelatorio conteudo = relatorios.conteudo(relatorio);
 		String grafico = conteudo.temGrafico() && relatorios.graficoDisponivel() ? RelatorioServico.caminhoDoGrafico(token) : null;
+		TipoDeGrafico tipo = conteudo.temGrafico() ? conteudo.tipoDoGrafico() : null;
+		List<TipoDeGrafico> possiveis = conteudo.temGrafico() ? TipoDeGrafico.alternativas(conteudo) : List.of();
 		return ResponseEntity.ok()
 				.cacheControl(CacheControl.maxAge(Duration.ofMinutes(5)).cachePublic())
 				.body(new RelatorioPublico(relatorio.getTitulo(), relatorio.getAssunto(), conteudo, grafico,
-						RelatorioServico.caminhoDaPlanilha(relatorio), relatorio.getCriadoEm(), relatorio.getExpiraEm()));
+						RelatorioServico.caminhoDaPlanilha(relatorio), relatorio.getCriadoEm(), relatorio.getExpiraEm(), tipo,
+						possiveis, conteudo.emSequencia()));
 	}
 
+	/**
+	 * A imagem do gráfico. Com {@code ?tipo=PIZZA}, no desenho que o cliente escolheu no painel (para baixar igual ao que
+	 * está vendo); um tipo desconhecido ou que não serve a estes dados fica com o desenho do relatório.
+	 */
 	@GetMapping("/{token}/grafico.png")
-	public ResponseEntity<?> grafico(@PathVariable String token) {
-		Optional<byte[]> png = relatorios.buscar(token).flatMap(relatorios::grafico);
+	public ResponseEntity<?> grafico(@PathVariable String token, @RequestParam(required = false) String tipo) {
+		TipoDeGrafico escolhido = TipoDeGrafico.ler(tipo).orElse(null);
+		Optional<byte[]> png = relatorios.buscar(token).flatMap(relatorio -> relatorios.grafico(relatorio, escolhido));
 		if (png.isEmpty()) {
 			return naoEncontrado();
 		}

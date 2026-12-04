@@ -7,9 +7,13 @@ import java.util.List;
 import java.util.Map;
 
 import org.springframework.core.io.ByteArrayResource;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.BufferingClientHttpRequestFactory;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
-import org.springframework.http.client.MultipartBodyBuilder;
+import org.springframework.util.LinkedMultiValueMap;
+import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
@@ -41,7 +45,9 @@ public class TelegramClientHttp implements TelegramClient {
 		// A leitura precisa durar mais que a espera do long polling, senão toda rodada vazia viraria erro.
 		Duration minimo = Duration.ofSeconds(Math.max(0, propriedades.esperaDoPolling())).plus(FOLGA_DO_POLLING);
 		fabrica.setReadTimeout(propriedades.timeoutLeitura().compareTo(minimo) < 0 ? minimo : propriedades.timeoutLeitura());
-		this.cliente = RestClient.builder().baseUrl(propriedades.urlBase()).requestFactory(fabrica).build();
+		// Guarda o corpo na memória antes de enviar: assim o arquivo sai com o tamanho declarado (Content-Length).
+		this.cliente = RestClient.builder().baseUrl(propriedades.urlBase())
+				.requestFactory(new BufferingClientHttpRequestFactory(fabrica)).build();
 		this.token = propriedades.tokenDoBot();
 		this.json = json;
 	}
@@ -95,25 +101,31 @@ public class TelegramClientHttp implements TelegramClient {
 		}
 	}
 
-	/** sendPhoto e sendDocument: o arquivo vai como multipart/form-data, junto com o chat e a legenda. */
+	/**
+	 * sendPhoto e sendDocument: o arquivo vai como multipart/form-data, junto com o chat e a legenda. Não usa o
+	 * MultipartBodyBuilder do Spring: ele precisa da biblioteca reactive-streams, que este projeto não tem, e o envio
+	 * morria com NoClassDefFoundError (um Error, que nenhum catch de RuntimeException vê).
+	 */
 	private void enviarArquivo(String metodo, String campo, long chatId, byte[] conteudo, String nomeDoArquivo,
 			MediaType tipo, String legenda) {
-		MultipartBodyBuilder corpo = new MultipartBodyBuilder();
-		corpo.part("chat_id", String.valueOf(chatId));
+		MultiValueMap<String, Object> corpo = new LinkedMultiValueMap<>();
+		corpo.add("chat_id", String.valueOf(chatId));
 		if (legenda != null && !legenda.isBlank()) {
-			corpo.part("caption", legenda.length() > LIMITE_DA_LEGENDA ? legenda.substring(0, LIMITE_DA_LEGENDA) : legenda);
+			corpo.add("caption", legenda.length() > LIMITE_DA_LEGENDA ? legenda.substring(0, LIMITE_DA_LEGENDA) : legenda);
 		}
-		corpo.part(campo, new ByteArrayResource(conteudo) {
+		HttpHeaders cabecalhoDoArquivo = new HttpHeaders();
+		cabecalhoDoArquivo.setContentType(tipo);
+		corpo.add(campo, new HttpEntity<>(new ByteArrayResource(conteudo) {
 			@Override
 			public String getFilename() {
 				return nomeDoArquivo;
 			}
-		}).contentType(tipo);
+		}, cabecalhoDoArquivo));
 		try {
 			cliente.post()
 					.uri(caminho(metodo))
 					.contentType(MediaType.MULTIPART_FORM_DATA)
-					.body(corpo.build())
+					.body(corpo)
 					.retrieve()
 					.toBodilessEntity();
 		} catch (RestClientResponseException e) {
