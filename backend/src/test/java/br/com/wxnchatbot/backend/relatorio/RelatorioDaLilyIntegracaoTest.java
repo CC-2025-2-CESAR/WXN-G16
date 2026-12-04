@@ -129,8 +129,19 @@ class RelatorioDaLilyIntegracaoTest {
 				.andExpect(jsonPath("$.conteudo.destaques[0].rotulo").value("Total no período"))
 				.andExpect(jsonPath("$.grafico").value("/api/publico/relatorios/" + token + "/grafico.png"))
 				.andExpect(jsonPath("$.planilha", startsWith("/api/publico/relatorios/" + token + "/planilha/")))
+				.andExpect(jsonPath("$.tipoDeGrafico").value("BARRAS"))
+				.andExpect(jsonPath("$.tiposPossiveis[0]").value("BARRAS"))
+				.andExpect(jsonPath("$.tiposPossiveis", hasSize(4)))
+				.andExpect(jsonPath("$.emSequencia").value(true))
 				.andReturn().getResponse().getContentAsString();
 		mvc.perform(get("/api/publico/relatorios/{token}/grafico.png", token))
+				.andExpect(status().isOk())
+				.andExpect(content().contentType(MediaType.IMAGE_PNG));
+		// O painel troca o desenho; um tipo desconhecido fica com o do relatório.
+		mvc.perform(get("/api/publico/relatorios/{token}/grafico.png", token).param("tipo", "PIZZA"))
+				.andExpect(status().isOk())
+				.andExpect(content().contentType(MediaType.IMAGE_PNG));
+		mvc.perform(get("/api/publico/relatorios/{token}/grafico.png", token).param("tipo", "qualquer-coisa"))
 				.andExpect(status().isOk())
 				.andExpect(content().contentType(MediaType.IMAGE_PNG));
 		String planilha = JsonPath.read(publico, "$.planilha");

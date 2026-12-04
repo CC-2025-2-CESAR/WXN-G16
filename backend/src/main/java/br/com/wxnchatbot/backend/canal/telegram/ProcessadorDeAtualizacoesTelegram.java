@@ -1,5 +1,7 @@
 package br.com.wxnchatbot.backend.canal.telegram;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -15,6 +17,7 @@ import br.com.wxnchatbot.backend.canal.telegram.AtualizacaoDoTelegram.MensagemDo
 import br.com.wxnchatbot.backend.model.OrigemConversa;
 import br.com.wxnchatbot.backend.relatorio.AnexoResumo;
 import br.com.wxnchatbot.backend.relatorio.PlanilhaXlsx;
+import br.com.wxnchatbot.backend.relatorio.Relatorio;
 import br.com.wxnchatbot.backend.relatorio.RelatorioServico;
 import br.com.wxnchatbot.backend.service.ChatServico;
 import br.com.wxnchatbot.backend.service.RecursoNaoEncontradoException;
@@ -34,6 +37,8 @@ public class ProcessadorDeAtualizacoesTelegram {
 	static final String SO_TEXTO = "Por enquanto eu só entendo mensagens de texto. Pode escrever o que você precisa?";
 	static final String SEM_CADASTRO = "Não consegui liberar o seu atendimento por aqui. Fale com a equipe da WXN.";
 	static final String FALHA = "Desculpe, tive um problema para processar sua mensagem. Tente de novo em instantes.";
+	static final String ANEXO_NAO_SAIU = "Não consegui mandar %s por aqui agora. Dá para ver e baixar pelo painel completo, na mensagem acima.";
+	static final String ANEXO_NAO_SAIU_SEM_PAINEL = "Não consegui mandar %s por aqui agora. Pode pedir de novo em instantes?";
 	private static final int ATUALIZACOES_LEMBRADAS = 2000;
 
 	private static final Logger log = LoggerFactory.getLogger(ProcessadorDeAtualizacoesTelegram.class);
@@ -100,7 +105,7 @@ public class ProcessadorDeAtualizacoesTelegram {
 
 	/**
 	 * Manda a resposta da Lily e, quando ela traz um relatório, o botão do painel, a imagem do gráfico e a planilha. Um
-	 * anexo que falha não apaga a resposta, que já foi: só fica registrado no log.
+	 * anexo que falha não apaga a resposta, que já foi, nem impede os outros: o cliente fica sabendo e vê pelo painel.
 	 */
 	private void responder(long chatId, RespostaChat resposta) {
 		Optional<String> painel = relatorios == null ? Optional.empty()
@@ -117,19 +122,37 @@ public class ProcessadorDeAtualizacoesTelegram {
 		if (relatorios == null) {
 			return;
 		}
+		List<String> faltaram = new ArrayList<>();
 		for (AnexoResumo anexo : resposta.anexos()) {
-			try {
-				switch (anexo.tipo()) {
-					case "GRAFICO" -> relatorios.buscar(anexo.token()).flatMap(relatorios::grafico)
-							.ifPresent(png -> telegram.enviarFoto(chatId, png, anexo.titulo()));
-					case "PLANILHA" -> relatorios.buscar(anexo.token()).ifPresent(r -> telegram.enviarDocumento(chatId,
-							relatorios.planilha(r), RelatorioServico.nomeDaPlanilha(r), PlanilhaXlsx.TIPO, anexo.titulo()));
-					default -> {
-					}
-				}
-			} catch (RuntimeException e) {
-				log.warn("Não foi possível mandar o anexo {} pelo Telegram: {}", anexo.tipo(), e.getMessage());
+			if (anexo.tipo().equals("GRAFICO") && !enviou(chatId, anexo)) {
+				faltaram.add("o gráfico");
+			} else if (anexo.tipo().equals("PLANILHA") && !enviou(chatId, anexo)) {
+				faltaram.add("a planilha");
 			}
+		}
+		if (!faltaram.isEmpty()) {
+			telegram.enviarTexto(chatId, (painel.isPresent() ? ANEXO_NAO_SAIU : ANEXO_NAO_SAIU_SEM_PAINEL)
+					.formatted(String.join(" e ", faltaram)));
+		}
+	}
+
+	/** Manda o gráfico como foto ou a planilha como documento, e diz se conseguiu. */
+	private boolean enviou(long chatId, AnexoResumo anexo) {
+		try {
+			Optional<Relatorio> relatorio = relatorios.buscar(anexo.token());
+			if (anexo.tipo().equals("GRAFICO")) {
+				Optional<byte[]> png = relatorio.flatMap(relatorios::grafico);
+				png.ifPresent(imagem -> telegram.enviarFoto(chatId, imagem, anexo.titulo()));
+				return png.isPresent();
+			}
+			relatorio.ifPresent(r -> telegram.enviarDocumento(chatId, relatorios.planilha(r), RelatorioServico.nomeDaPlanilha(r),
+					PlanilhaXlsx.TIPO, anexo.titulo()));
+			return relatorio.isPresent();
+		} catch (RuntimeException | LinkageError e) {
+			// LinkageError de propósito: é como aparece uma biblioteca que falta no servidor. Sem pegar, a foto e a
+			// planilha sumiam sem aviso nenhum.
+			log.warn("Não foi possível mandar o anexo {} pelo Telegram: {}", anexo.tipo(), e.toString());
+			return false;
 		}
 	}
 

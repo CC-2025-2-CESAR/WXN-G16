@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.YearMonth;
 import java.time.ZoneId;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -17,6 +18,7 @@ import org.springframework.stereotype.Component;
 import br.com.wxnchatbot.backend.ferramenta.AssuntoDosDados;
 import br.com.wxnchatbot.backend.ferramenta.PedidoDeDados;
 import br.com.wxnchatbot.backend.relatorio.FormatoDaResposta;
+import br.com.wxnchatbot.backend.relatorio.TipoDeGrafico;
 
 /**
  * Reconhece por palavras um pedido de dados ("me manda a planilha das vendas do último trimestre"): o assunto, os
@@ -25,6 +27,10 @@ import br.com.wxnchatbot.backend.relatorio.FormatoDaResposta;
  * <p>Só um assunto não basta: "minhas notas estão sendo rejeitadas" é um problema, não um pedido de relatório. Precisa
  * também de uma pista de que o cliente quer ver dados (painel, relatório, gráfico, quantos...). Faturas, boletos e
  * "meus serviços contratados" dispensam a pista: quem fala deles quase sempre quer vê-los.
+ *
+ * <p>O desenho do gráfico também sai das palavras ("em pizza", "gráfico de linha", "ranking"), mas "linha", "barras" e
+ * "pizza" só contam ao lado de palavras de gráfico: "linha de produto", "código de barras" e "vendas de pizza" (o
+ * cliente pode ser uma pizzaria) não são pedidos de desenho.
  */
 @Component
 public class ExtratorDePedidoDeDados {
@@ -44,6 +50,43 @@ public class ExtratorDePedidoDeDados {
 	private static final List<String> PEDE_GRAFICO = List.of("grafico", "graficos", "imagem", "foto", "print", "visual");
 	private static final List<String> PEDE_PAINEL = List.of("link", "painel", "paineis", "dashboard", "dashboards", "site",
 			"pagina", "online");
+
+	/** O texto do cliente é só o desenho ("pizza", "barras agora"), sem mais nada. */
+	private static String soODesenho(String palavras) {
+		return "|^ (?:e |agora |entao |mas |so |tipo )?(?:" + palavras + ")(?: agora| entao| pf| pfv| por favor)? $";
+	}
+
+	/** "Gráfico de pizza", "formato de linha", "um de barras". */
+	private static final String NOME_DE = "(?<= (?:grafico|graficos|formato|tipo|modo|versao|visao|estilo|o|a|um|uma|outro|outra) de)";
+	/** "Linha de produto", "em linha com a meta", "linha de crédito": a palavra linha sem ser o desenho. */
+	private static final String LINHA_SEM_SER_GRAFICO = "(?! (?:com |de produt|do produt|dos produt|das produt|de produc|de credit"
+			+ "|de montag|de frente|de chegad|telefonic|fixa |direta |reta ))";
+	/**
+	 * As palavras de cada desenho, na ordem em que são conferidas. "Linha" fica sem "por" antes ("vendas por linha" é por
+	 * linha de produto), e "colunas" só com "gráfico de" ("a planilha em colunas" é outra coisa).
+	 */
+	private static final Map<TipoDeGrafico, Pattern> PEDE_DESENHO = new LinkedHashMap<>();
+	static {
+		PEDE_DESENHO.put(TipoDeGrafico.RANKING, Pattern.compile(
+				" (?:ranking|rankings|rank|ranqueado|ranqueada|ranqueados|ranqueadas|ranquear|ranqueamento)(?= )"
+						+ "| (?:barra|barras|coluna|colunas) horizonta(?:l|is)(?= )"
+						+ "| do maior (?:para|pra|pro|ao) (?:o )?menor(?= )| em ordem decrescente(?= )"));
+		String pizza = "pizza|pizzas|rosca|roscas|donut|donuts|torta|tortas";
+		PEDE_DESENHO.put(TipoDeGrafico.PIZZA, Pattern.compile(
+				"(?<= (?:em|pra|para|como|por|pela|pelo|tipo|num|numa|um|uma)) (?:" + pizza + ")(?= )"
+						+ "|" + NOME_DE + " (?:" + pizza + "|setores)(?= )" + soODesenho(pizza)));
+		PEDE_DESENHO.put(TipoDeGrafico.LINHA, Pattern.compile(
+				"(?<= (?:em|pra|para|como|pela|tipo)) (?:linha|linhas)(?= )" + LINHA_SEM_SER_GRAFICO
+						+ "|" + NOME_DE + " (?:linha|linhas)(?= )" + LINHA_SEM_SER_GRAFICO
+						+ "| linha do tempo(?= )" + soODesenho("linha|linhas")));
+		PEDE_DESENHO.put(TipoDeGrafico.BARRAS, Pattern.compile(
+				"(?<= (?:em|pra|para|como|por|pela|pelas|tipo)) (?:barra|barras)(?= )(?! horizonta)"
+						+ "|" + NOME_DE + " (?:barra|barras|coluna|colunas)(?= )(?! horizonta)"
+						+ soODesenho("barra|barras|coluna|colunas")));
+	}
+	/** "Em vez de barras", "no lugar da pizza": o desenho citado é o que o cliente quer trocar, não o que quer ver. */
+	private static final Pattern NO_LUGAR_DE = Pattern.compile(
+			"(?:em vez|ao inves|no lugar) d[aeo]s?(?: (?:grafico|graficos|formato|tipo))?(?: (?:de|em|da|do))?$");
 
 	private static final Pattern MESES_EM_NUMERO = Pattern.compile(" (\\d{1,2}) (meses|mes) ");
 	private static final Map<String, Integer> NUMEROS = Map.ofEntries(Map.entry("dois", 2), Map.entry("tres", 3),
@@ -78,12 +121,14 @@ public class ExtratorDePedidoDeDados {
 		if (assunto.isEmpty() || FALA_DE_DEMANDA.stream().anyMatch(p -> Texto.contemPalavra(texto, p))) {
 			return Optional.empty();
 		}
-		boolean pista = PISTAS.stream().anyMatch(p -> Texto.contemSemNegar(texto, p));
+		Optional<TipoDeGrafico> desenho = tipoDeGrafico(texto);
+		boolean pista = desenho.isPresent() || PISTAS.stream().anyMatch(p -> Texto.contemSemNegar(texto, p));
 		boolean dispensaPista = assunto.get() == AssuntoDosDados.FATURAS || assunto.get() == AssuntoDosDados.SERVICOS;
 		if (!pista && !dispensaPista) {
 			return Optional.empty();
 		}
-		return Optional.of(new PedidoDeDados(assunto.get(), formatos(texto), meses(texto), mesesEspecificos(texto)));
+		return Optional.of(new PedidoDeDados(assunto.get(), formatos(texto), meses(texto), mesesEspecificos(texto),
+				desenho.orElse(null)));
 	}
 
 	/**
@@ -93,7 +138,30 @@ public class ExtratorDePedidoDeDados {
 	public PedidoDeDados lerSemPista(String mensagem) {
 		String texto = Texto.normalizar(mensagem);
 		return new PedidoDeDados(assuntoNormalizado(texto).orElse(null), formatos(texto), meses(texto),
-				mesesEspecificos(texto));
+				mesesEspecificos(texto), tipoDeGrafico(texto).orElse(null));
+	}
+
+	/**
+	 * O desenho de gráfico que o cliente pediu ("em pizza", "gráfico de linha", "em barras", "ranking"), se pediu um.
+	 * Com mais de um citado, vale o último ("troca a pizza por barras"), menos o que vem depois de "em vez de" e o
+	 * negado ("não quero em pizza").
+	 */
+	public Optional<TipoDeGrafico> tipoDeGrafico(String mensagemOuNormalizado) {
+		String texto = mensagemOuNormalizado.startsWith(" ") ? mensagemOuNormalizado : Texto.normalizar(mensagemOuNormalizado);
+		TipoDeGrafico escolhido = null;
+		int posicaoDoEscolhido = -1;
+		for (Map.Entry<TipoDeGrafico, Pattern> desenho : PEDE_DESENHO.entrySet()) {
+			Matcher citado = desenho.getValue().matcher(texto);
+			while (citado.find()) {
+				int inicio = citado.start();
+				boolean querEste = !Texto.temNegacaoAntes(texto, inicio) && !NO_LUGAR_DE.matcher(texto.substring(0, inicio)).find();
+				if (querEste && inicio > posicaoDoEscolhido) {
+					escolhido = desenho.getKey();
+					posicaoDoEscolhido = inicio;
+				}
+			}
+		}
+		return Optional.ofNullable(escolhido);
 	}
 
 	/**
@@ -128,14 +196,14 @@ public class ExtratorDePedidoDeDados {
 		return assuntoNormalizado(Texto.normalizar(mensagem));
 	}
 
-	/** Os formatos citados na mensagem (vazio se nenhum). */
+	/** Os formatos citados na mensagem (vazio se nenhum). Quem pede um desenho ("em pizza") quer o gráfico. */
 	public Set<FormatoDaResposta> formatos(String mensagemOuNormalizado) {
 		String texto = mensagemOuNormalizado.startsWith(" ") ? mensagemOuNormalizado : Texto.normalizar(mensagemOuNormalizado);
 		Set<FormatoDaResposta> formatos = EnumSet.noneOf(FormatoDaResposta.class);
 		if (PEDE_PLANILHA.stream().anyMatch(p -> Texto.contemSemNegar(texto, p))) {
 			formatos.add(FormatoDaResposta.PLANILHA);
 		}
-		if (PEDE_GRAFICO.stream().anyMatch(p -> Texto.contemSemNegar(texto, p))) {
+		if (PEDE_GRAFICO.stream().anyMatch(p -> Texto.contemSemNegar(texto, p)) || tipoDeGrafico(texto).isPresent()) {
 			formatos.add(FormatoDaResposta.GRAFICO);
 		}
 		if (PEDE_PAINEL.stream().anyMatch(p -> Texto.contemSemNegar(texto, p))) {

@@ -1,7 +1,9 @@
 package br.com.wxnchatbot.backend.chatbot;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -9,6 +11,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -44,7 +48,12 @@ import br.com.wxnchatbot.backend.llm.MensagemLlm.Papel;
 import br.com.wxnchatbot.backend.llm.PromptDaLily;
 import br.com.wxnchatbot.backend.model.Conversa;
 import br.com.wxnchatbot.backend.model.Mensagem;
+import br.com.wxnchatbot.backend.relatorio.ConteudoDoRelatorio;
+import br.com.wxnchatbot.backend.relatorio.FormatoDaResposta;
 import br.com.wxnchatbot.backend.relatorio.Relatorio;
+import br.com.wxnchatbot.backend.relatorio.RelatorioPreparado;
+import br.com.wxnchatbot.backend.relatorio.RelatorioServico;
+import br.com.wxnchatbot.backend.relatorio.TipoDeGrafico;
 import br.com.wxnchatbot.backend.model.NivelUrgencia;
 import br.com.wxnchatbot.backend.model.TipoRemetente;
 import br.com.wxnchatbot.backend.service.ClassificadorUrgencia;
@@ -62,6 +71,9 @@ import br.com.wxnchatbot.backend.service.ClassificadorUrgencia;
  *
  * <p>A Lily também encerra a conversa: na despedida ("tchau", "era só isso") encerra na hora; num agradecimento ou
  * quando o cliente conta que deu certo, pergunta antes se pode ajudar em mais alguma coisa.
+ *
+ * <p>Logo depois de um relatório, "mostra em pizza" ou "outro gráfico" manda os mesmos dados em outro desenho, sem
+ * passar pela classificação nem gerar dados de novo (os números continuam os mesmos).
  */
 @Component
 public class RoteadorDeIntencao {
@@ -87,6 +99,7 @@ public class RoteadorDeIntencao {
 	static final String PEDIR_ASSUNTO_DOS_DADOS = "Posso te mostrar estes dados da sua empresa: vendas faturadas, disponibilidade do sistema, sincronizações com o ERP, notas fiscais, chamados de suporte, usuários ativos, faturas e serviços contratados. Qual você quer ver? Mando com gráfico, planilha ou link do painel.";
 	static final String DADOS_INDISPONIVEIS = "Não consegui buscar esses dados agora. Tente de novo em instantes, por favor.";
 	static final String OFERECER_AJUDA_ANTES = "Posso resolver muita coisa por aqui agora mesmo: tirar dúvidas e resolver problemas no sistema, mostrar painéis, relatórios e faturas, ver o andamento de demandas e abrir chamados. Me conta o que aconteceu? Se preferir mesmo falar com uma pessoa, é só pedir de novo que eu te passo para um atendente.";
+	static final String SEM_GRAFICO = "Esse relatório é uma lista, sem números para desenhar num gráfico. Se quiser, me peça outro dado que eu mando em gráfico.";
 	static final String PEDIR_ESCLARECIMENTO = "Não entendi bem o que você precisa. Pode me contar de outro jeito? Por exemplo: não consigo entrar no portal, quero ver o painel de vendas ou como está a minha demanda.";
 
 	private static final int TITULO_USADO_MAXIMO = 100;
@@ -132,6 +145,8 @@ public class RoteadorDeIntencao {
 	private final Map<UUID, String> motivosDaProposta = new ConcurrentHashMap<>();
 	/** Só existe com a Gemini ligada; sem ele a Lily usa a consulta de sempre. */
 	private GeradorDeRelatorioComLlm gerador;
+	/** Lê os relatórios já mandados (para trocar o desenho e para a geração não contradizer números); opcional nos testes. */
+	private RelatorioServico relatorios;
 
 	@Autowired
 	public RoteadorDeIntencao(ClassificadorDeIntencao classificador, ExtratorDeProtocolo extrator,
@@ -162,6 +177,12 @@ public class RoteadorDeIntencao {
 	@Autowired(required = false)
 	void usarGeradorDeRelatorio(GeradorDeRelatorioComLlm gerador) {
 		this.gerador = gerador;
+	}
+
+	/** Com os relatórios já mandados à mão, a Lily troca o desenho do gráfico ("mostra em pizza") sem gerar dados de novo. */
+	@Autowired(required = false)
+	void usarRelatorios(RelatorioServico relatorios) {
+		this.relatorios = relatorios;
 	}
 
 	/** Sem as ferramentas de dados (painéis, lista de demandas, contexto do cliente): só as ferramentas de demanda. */
@@ -205,6 +226,12 @@ public class RoteadorDeIntencao {
 		boolean esperaProtocolo = pendente == Pendencia.PROTOCOLO || anterior.equals(PEDIR_PROTOCOLO);
 		boolean esperaDetalhes = pendente == Pendencia.DETALHES || anterior.equals(PEDIR_DETALHES);
 		boolean esperaAssunto = pendente == Pendencia.ASSUNTO_DOS_DADOS;
+		if (!esperaProtocolo && !esperaDetalhes) {
+			Optional<DecisaoDoTurno> troca = trocarDeGrafico(conversa, texto, historico);
+			if (troca.isPresent()) {
+				return troca.get();
+			}
+		}
 		Rota rota = rotaDe(historico, texto, esperaProtocolo, esperaDetalhes, esperaAssunto);
 		if (rota.intencao() == Intencao.DUVIDA || rota.intencao() == Intencao.INCERTO) {
 			Optional<PedidoDeDados> continuacao = continuacaoDeDados(conversa, texto);
@@ -413,6 +440,9 @@ public class RoteadorDeIntencao {
 		if (!efetivo.temMesesEspecificos() && lido.temMesesEspecificos()) {
 			efetivo = efetivo.comMesesEspecificos(lido.mesesEspecificos());
 		}
+		if (efetivo.tipo() == null && lido.tipo() != null) {
+			efetivo = efetivo.comTipo(lido.tipo());
+		}
 		if (efetivo.assunto() == null) {
 			Optional<AssuntoDosDados> doRelatorioAnterior = assuntoDoUltimoRelatorio(conversa);
 			if (doRelatorioAnterior.isPresent()) {
@@ -475,8 +505,12 @@ public class RoteadorDeIntencao {
 		return Optional.of(lido.assunto() == null && anterior.isPresent() ? lido.comAssunto(anterior.get()) : lido);
 	}
 
-	/** "Por produto", "por região", "por filial": o mesmo dado, detalhado (só a geração na hora sabe fazer). */
-	private static final java.util.regex.Pattern DETALHAMENTO = java.util.regex.Pattern.compile(" por [a-z]{4,} ");
+	/**
+	 * "Por produto", "por região", "por filial": o mesmo dado, detalhado (só a geração na hora sabe fazer). "Por favor"
+	 * e "por isso" não detalham nada.
+	 */
+	private static final Pattern DETALHAMENTO = Pattern.compile(" por (?!(?:favor|gentileza|isso|isto|exemplo|enquanto|acaso"
+			+ "|causa|conta|aqui|agora|fora|cima|dentro|completo|completa|inteiro|inteira) )[a-z]{4,} ");
 
 	/**
 	 * Com a Gemini ligada, a Lily gera os dados na hora (veja {@link GeradorDeRelatorioComLlm}). Vazio quando não há
@@ -486,7 +520,8 @@ public class RoteadorDeIntencao {
 		if (gerador == null) {
 			return Optional.empty();
 		}
-		return gerador.gerar(conversa.getEmpresa().getId(), pedido, historico).flatMap(gerado -> switch (gerado) {
+		return gerador.gerar(conversa.getEmpresa().getId(), pedido, historico, relatoriosAnteriores(conversa))
+				.flatMap(gerado -> switch (gerado) {
 			case GeradorDeRelatorioComLlm.RelatorioGerado relatorio -> FiltroDeSaida.seguro(relatorio.texto())
 					? Optional.<DecisaoDoTurno>of(new Responder(relatorio.texto(), relatorio.relatorio()))
 					: Optional.<DecisaoDoTurno>empty();
@@ -494,6 +529,38 @@ public class RoteadorDeIntencao {
 					? Optional.<DecisaoDoTurno>of(new Responder(pergunta.texto()))
 					: Optional.<DecisaoDoTurno>empty();
 		});
+	}
+
+	/** Até quantos relatórios já mandados vão para a geração na hora, e de até quantas mensagens para trás. */
+	private static final int RELATORIOS_PARA_A_GERACAO = 3;
+	private static final int MENSAGENS_PARA_A_GERACAO = 20;
+
+	/**
+	 * Os dados dos últimos relatórios desta conversa, do mais antigo para o mais recente: a geração na hora recebe o que
+	 * a Lily já mostrou, para "e por produto?" somar o mesmo total e "compare com fevereiro" repetir o mesmo novembro.
+	 */
+	private List<ConteudoDoRelatorio> relatoriosAnteriores(Conversa conversa) {
+		if (relatorios == null) {
+			return List.of();
+		}
+		List<ConteudoDoRelatorio> conteudos = new ArrayList<>();
+		List<Mensagem> mensagens = conversa.getMensagens();
+		for (int i = mensagens.size() - 1; i >= Math.max(0, mensagens.size() - MENSAGENS_PARA_A_GERACAO)
+				&& conteudos.size() < RELATORIOS_PARA_A_GERACAO; i--) {
+			Mensagem mensagem = mensagens.get(i);
+			if (mensagem.getTipoRemetente() != TipoRemetente.CHATBOT || mensagem.getRelatorio().isEmpty()) {
+				continue;
+			}
+			try {
+				ConteudoDoRelatorio conteudo = relatorios.conteudo(mensagem.getRelatorio().get());
+				if (conteudo != null) {
+					conteudos.add(conteudo);
+				}
+			} catch (RuntimeException e) {
+				log.debug("Relatório anterior ilegível, fica fora da geração: {}", e.getMessage());
+			}
+		}
+		return List.copyOf(conteudos.reversed());
 	}
 
 	/** O relatório mais recente que a Lily mandou nesta conversa, se foi há poucas mensagens. */
@@ -518,6 +585,113 @@ public class RoteadorDeIntencao {
 				return Optional.empty();
 			}
 		});
+	}
+
+	// ---------------------------------------------------------------------------------------------------------------
+	// Outro desenho para o mesmo relatório ("mostra em pizza", "outro gráfico")
+	// ---------------------------------------------------------------------------------------------------------------
+
+	/** Pedido de troca é curto: "e em pizza?", "consegue me mostrar isso em linha, por favor?". */
+	private static final int PALAVRAS_DE_UMA_TROCA = 12;
+	/** Quem quer os mesmos dados em outro desenho sem dizer qual: "outro gráfico", "muda o gráfico", "mostra de outro jeito". */
+	private static final Pattern OUTRO_DESENHO = Pattern.compile(
+			" (?:outro|outra|novo|nova)(?: (?:modelo|tipo|estilo|formato) de)? (?:grafico|visualizacao|desenho|visual)(?= )"
+					+ "| (?:grafico|desenho|visual) diferente(?= )"
+					+ "| (?:muda|mude|mudar|troca|troque|trocar|altera|altere|alterar|varia|varie|variar)"
+					+ "(?: (?:o|a|esse|essa|este|esta|de|do|da))?(?: (?:modelo|tipo|estilo|formato) (?:de|do))?"
+					+ " (?:grafico|visualizacao|desenho|visual)(?= )"
+					+ "| (?:mostra|mostre|mostrar|manda|mande|mandar|faz|faca|fazer|desenha|desenhe|ver|exibe|exiba|apresenta|apresente)"
+					+ "(?: [a-z]+){0,3} de (?:outro jeito|outra forma|outra maneira)(?= )");
+
+	/**
+	 * Logo depois de um relatório, uma mensagem curta que só pede outro desenho ("mostra em pizza", "e em linha?",
+	 * "outro gráfico") manda os mesmos dados nele, sem LLM e sem gerar números novos. Se o desenho não serve a esses
+	 * dados (pizza de porcentagens que não somam 100%), a Lily explica e oferece os que servem. Vazio quando a mensagem
+	 * não é isso: traz outro assunto, outro período ou um detalhamento ("em pizza por região" é um pedido novo).
+	 */
+	private Optional<DecisaoDoTurno> trocarDeGrafico(Conversa conversa, String texto, List<MensagemLlm> historico) {
+		if (relatorios == null) {
+			return Optional.empty();
+		}
+		String normalizado = Texto.normalizar(texto);
+		Optional<TipoDeGrafico> pedido = extratorDeDados.tipoDeGrafico(normalizado);
+		if (pedido.isEmpty() && !pedeOutroDesenho(normalizado)
+				|| Texto.quantidadeDePalavras(normalizado) > PALAVRAS_DE_UMA_TROCA) {
+			return Optional.empty();
+		}
+		Optional<Relatorio> anterior = ultimoRelatorio(conversa);
+		if (anterior.isEmpty() || trazPedidoNovo(anterior.get(), normalizado)) {
+			return Optional.empty();
+		}
+		Relatorio relatorio = anterior.get();
+		ConteudoDoRelatorio conteudo;
+		try {
+			conteudo = relatorios.conteudo(relatorio);
+		} catch (RuntimeException e) {
+			log.warn("Não consegui ler o relatório {} para trocar o desenho: {}", relatorio.getId(), e.getMessage());
+			return Optional.empty();
+		}
+		if (conteudo == null) {
+			return Optional.empty();
+		}
+		if (!conteudo.temGrafico()) {
+			return Optional.of(responder(Situacao.GRAFICO_NAO_TROCADO, SEM_GRAFICO, historico));
+		}
+		TipoDeGrafico atual = conteudo.tipoDoGrafico();
+		List<TipoDeGrafico> opcoes = TipoDeGrafico.alternativas(conteudo);
+		List<TipoDeGrafico> outras = opcoes.stream().filter(tipo -> tipo != atual).toList();
+		Optional<TipoDeGrafico> novo = pedido.isPresent() ? pedido : TipoDeGrafico.seguinte(conteudo);
+		if (novo.isEmpty()) {
+			return Optional.of(responder(Situacao.GRAFICO_NAO_TROCADO,
+					"Esses dados só ficam bem " + atual.naFrase() + ", que é como eu mandei.", historico));
+		}
+		if (novo.get() == atual) {
+			return Optional.of(responder(Situacao.GRAFICO_NAO_TROCADO, "Esse gráfico já está " + atual.naFrase() + "."
+					+ (outras.isEmpty() ? "" : " Também posso mandar em " + TipoDeGrafico.lista(outras) + "."), historico));
+		}
+		if (!opcoes.contains(novo.get())) {
+			return Optional.of(responder(Situacao.GRAFICO_NAO_TROCADO, "Esse dado não fica bem " + novo.get().naFrase() + ": "
+					+ novo.get().porQueNaoServe(conteudo) + "."
+					+ (outras.isEmpty() ? "" : " Posso mandar em " + TipoDeGrafico.lista(outras) + ", se preferir."), historico));
+		}
+		Set<FormatoDaResposta> formatos = relatorios.graficoDisponivel()
+				? EnumSet.of(FormatoDaResposta.GRAFICO, FormatoDaResposta.PAINEL)
+				: EnumSet.of(FormatoDaResposta.PAINEL);
+		List<TipoDeGrafico> restantes = outras.stream().filter(tipo -> tipo != novo.get()).toList();
+		String rascunho = "Pronto! Aqui estão os mesmos dados " + novo.get().naFrase() + "."
+				+ (restantes.isEmpty() ? "" : " Também posso mandar em " + TipoDeGrafico.lista(restantes) + ".") + " "
+				+ ConsultaDeDadosFerramenta.fraseDosAnexos(formatos);
+		return Optional.of(new Responder(redator.escrever(Situacao.GRAFICO_TROCADO, rascunho.strip(), historico),
+				new RelatorioPreparado(relatorio.getAssunto(), conteudo.comTipo(novo.get()), formatos)));
+	}
+
+	private static boolean pedeOutroDesenho(String normalizado) {
+		Matcher pedido = OUTRO_DESENHO.matcher(normalizado);
+		while (pedido.find()) {
+			if (!Texto.temNegacaoAntes(normalizado, pedido.start())) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Outro assunto, outro período, um detalhamento ou a planilha: é um pedido novo, não só outro desenho. */
+	private boolean trazPedidoNovo(Relatorio relatorio, String normalizado) {
+		PedidoDeDados lido = extratorDeDados.lerSemPista(normalizado);
+		boolean outroAssunto = lido.assunto() != null && !falaDoMesmoAssunto(relatorio, lido.assunto());
+		boolean outroPeriodo = lido.temMesesEspecificos() || ExtratorDePedidoDeDados.meses(normalizado) > 0;
+		return outroAssunto || outroPeriodo || DETALHAMENTO.matcher(normalizado).find()
+				|| lido.formatos().contains(FormatoDaResposta.PLANILHA);
+	}
+
+	/** O relatório é deste assunto? Um gerado na hora sobre outro dado ("chamados por categoria") vale pelo título. */
+	private static boolean falaDoMesmoAssunto(Relatorio relatorio, AssuntoDosDados assunto) {
+		if (assunto.name().equals(relatorio.getAssunto())) {
+			return true;
+		}
+		boolean assuntoFixo = Arrays.stream(AssuntoDosDados.values()).anyMatch(a -> a.name().equals(relatorio.getAssunto()));
+		String titulo = Texto.normalizar(relatorio.getTitulo());
+		return !assuntoFixo && assunto.palavras().stream().anyMatch(palavra -> Texto.contemFrase(titulo, palavra));
 	}
 
 	// ---------------------------------------------------------------------------------------------------------------

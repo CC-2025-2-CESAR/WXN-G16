@@ -90,7 +90,7 @@ class AnexosPeloTelegramTest {
 	}
 
 	@Test
-	void anexoQueFalhaNaoImpedeOsOutros() {
+	void anexoQueFalhaNaoImpedeOsOutrosEOClienteFicaSabendo() {
 		when(relatorios.urlDoPainel(TOKEN)).thenReturn(Optional.empty());
 		doThrow(new FalhaNoTelegramException("recusou", 400)).when(telegram).enviarFoto(anyLong(), any(), anyString());
 
@@ -98,6 +98,33 @@ class AnexosPeloTelegramTest {
 
 		verify(telegram).enviarTexto(CHAT, TEXTO);
 		verify(telegram).enviarDocumento(eq(CHAT), eq(XLSX), anyString(), anyString(), anyString());
+		verify(telegram).enviarTexto(CHAT,
+				ProcessadorDeAtualizacoesTelegram.ANEXO_NAO_SAIU_SEM_PAINEL.formatted("o gráfico"));
+	}
+
+	/** Foi assim que a foto sumiu em produção: faltava uma biblioteca, e o Error passava por fora do catch. */
+	@Test
+	void bibliotecaQueFaltaNoServidorTambemViraAviso() {
+		when(relatorios.urlDoPainel(TOKEN)).thenReturn(Optional.of("https://painel.example/#/r/" + TOKEN));
+		doThrow(new NoClassDefFoundError("org/reactivestreams/Publisher")).when(telegram).enviarFoto(anyLong(), any(), anyString());
+		doThrow(new NoClassDefFoundError("org/reactivestreams/Publisher")).when(telegram)
+				.enviarDocumento(anyLong(), any(), anyString(), anyString(), anyString());
+
+		clienteEscreve("painel de vendas", anexos());
+
+		verify(telegram).enviarTexto(CHAT,
+				ProcessadorDeAtualizacoesTelegram.ANEXO_NAO_SAIU.formatted("o gráfico e a planilha"));
+	}
+
+	@Test
+	void graficoQueOServidorNaoConseguiuDesenharTambemViraAviso() {
+		when(relatorios.urlDoPainel(TOKEN)).thenReturn(Optional.of("https://painel.example/#/r/" + TOKEN));
+		when(relatorios.grafico(relatorio)).thenReturn(Optional.empty());
+
+		clienteEscreve("painel de vendas", anexos());
+
+		verify(telegram, never()).enviarFoto(anyLong(), any(), anyString());
+		verify(telegram).enviarTexto(CHAT, ProcessadorDeAtualizacoesTelegram.ANEXO_NAO_SAIU.formatted("o gráfico"));
 	}
 
 	@Test

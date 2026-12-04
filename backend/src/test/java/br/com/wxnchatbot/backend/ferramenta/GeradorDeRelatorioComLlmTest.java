@@ -13,6 +13,7 @@ import static org.mockito.Mockito.when;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.YearMonth;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
@@ -32,8 +33,11 @@ import br.com.wxnchatbot.backend.llm.LlmIndisponivelException;
 import br.com.wxnchatbot.backend.llm.MensagemLlm;
 import br.com.wxnchatbot.backend.llm.MensagemLlm.Papel;
 import br.com.wxnchatbot.backend.relatorio.ConteudoDoRelatorio;
+import br.com.wxnchatbot.backend.relatorio.ConteudoDoRelatorio.Ponto;
+import br.com.wxnchatbot.backend.relatorio.ConteudoDoRelatorio.Serie;
 import br.com.wxnchatbot.backend.relatorio.FormatoDaResposta;
 import br.com.wxnchatbot.backend.relatorio.GraficoPng;
+import br.com.wxnchatbot.backend.relatorio.TipoDeGrafico;
 import tools.jackson.databind.json.JsonMapper;
 
 class GeradorDeRelatorioComLlmTest {
@@ -177,5 +181,82 @@ class GeradorDeRelatorioComLlmTest {
 		assertTrue(prompt.getValue().contains("Dados oficiais:\nVendas faturadas no ERP (unidade MOEDA), por mês:"));
 		assertTrue(prompt.getValue().contains("2026-11 = 346197"));
 		assertFalse(prompt.getValue().contains("%%"));
+	}
+
+	// O desenho do gráfico e o que a Lily já mostrou
+
+	/** Vendas por região, como a LLM devolveria, com o desenho sugerido por ela. */
+	private static String vendasPorRegiao(String grafico) {
+		return """
+				{"titulo": "Vendas por região", "unidade": "MOEDA", "categorias": ["Nordeste", "Sudeste", "Sul"], "meses": [],
+				 "series": [{"nome": "Vendas", "valores": [120000, 150000, 76197]}], "grafico": "%s",
+				 "resposta": "O Sudeste vendeu mais: R$ 150.000,00."}""".formatted(grafico);
+	}
+
+	@Test
+	void oDesenhoSugeridoPelaLlmValeQuandoServeAosDados() {
+		vendasOficiais();
+
+		GeradorDeRelatorioComLlm.RelatorioGerado gerado = gerado(new PedidoDeDados(AssuntoDosDados.VENDAS), vendasPorRegiao("PIZZA"));
+
+		assertEquals(TipoDeGrafico.PIZZA, gerado.relatorio().conteudo().tipo());
+		assertFalse(gerado.texto().contains("não fica bem"), gerado.texto());
+	}
+
+	@Test
+	void barrasSugeridasPelaLlmContamComoSemPreferencia() {
+		vendasOficiais();
+
+		ConteudoDoRelatorio conteudo = gerado(new PedidoDeDados(AssuntoDosDados.VENDAS), vendasPorRegiao("BARRAS")).relatorio()
+				.conteudo();
+
+		assertEquals(null, conteudo.tipo());
+		assertEquals(TipoDeGrafico.RANKING, conteudo.tipoDoGrafico());
+	}
+
+	@Test
+	void desenhoPedidoPeloClienteQueNaoServeViraOAutomaticoComAviso() {
+		vendasOficiais();
+
+		GeradorDeRelatorioComLlm.RelatorioGerado gerado = gerado(
+				new PedidoDeDados(AssuntoDosDados.VENDAS).comTipo(TipoDeGrafico.LINHA), vendasPorRegiao("LINHA"));
+
+		assertEquals(TipoDeGrafico.RANKING, gerado.relatorio().conteudo().tipo());
+		assertEquals("O Sudeste vendeu mais: R$ 150.000,00. Esse dado não fica bem em linha, então mandei em ranking. "
+				+ "Mandei o gráfico e o link do painel completo.", gerado.texto());
+	}
+
+	@Test
+	void promptLevaOsMesesEscolhidosODesenhoPedidoEOQueALilyJaMostrou() {
+		vendasOficiais();
+		when(llm.responderEmJson(any(), any(), any())).thenReturn("""
+				{"series": [], "pergunta": "De qual produto você quer ver?"}""");
+		ConteudoDoRelatorio mostrado = new ConteudoDoRelatorio("Vendas faturadas no ERP", null, "MOEDA", null,
+				List.of(new Serie("Vendas", List.of(new Ponto("2026-11", "nov/26", 346_197)))), List.of(), null);
+		PedidoDeDados pedido = new PedidoDeDados(AssuntoDosDados.VENDAS)
+				.comMesesEspecificos(List.of(YearMonth.of(2026, 11), YearMonth.of(2026, 2))).comTipo(TipoDeGrafico.PIZZA);
+
+		gerador.gerar(EMPRESA, pedido, HISTORICO, List.of(mostrado));
+
+		ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
+		verify(llm).responderEmJson(prompt.capture(), any(), any());
+		assertTrue(prompt.getValue().contains("O cliente escolheu estes meses: 2026-02, 2026-11."), prompt.getValue());
+		assertTrue(prompt.getValue().contains("O cliente pediu o gráfico em pizza (grafico PIZZA)."), prompt.getValue());
+		assertTrue(prompt.getValue().contains("Dados que a Lily já mostrou nesta conversa"), prompt.getValue());
+		assertTrue(prompt.getValue().contains("\n- Vendas faturadas no ERP, MOEDA: 2026-11 = 346197"), prompt.getValue());
+	}
+
+	@Test
+	void graficoGeradoSobreADisponibilidadeTrazAMetaDoContrato() {
+		when(portal.indicador(eq(EMPRESA), eq("DISPONIBILIDADE"), anyInt())).thenReturn(new Indicador("DISPONIBILIDADE",
+				"Disponibilidade do sistema", "PERCENTUAL", 99.5,
+				List.of(new Indicador.Serie("Disponibilidade", List.of(new Indicador.Ponto("2026-11", 99.82))))));
+
+		GeradorDeRelatorioComLlm.RelatorioGerado gerado = gerado(new PedidoDeDados(AssuntoDosDados.DISPONIBILIDADE), """
+				{"titulo": "Disponibilidade por semana", "unidade": "PERCENTUAL", "categorias": ["Semana 1", "Semana 2", "Semana 3"],
+				 "meses": [], "series": [{"nome": "Disponibilidade", "valores": [99.9, 99.7, 99.85]}],
+				 "resposta": "A pior semana foi a 2, com 99,7%."}""");
+
+		assertEquals(99.5, gerado.relatorio().conteudo().meta());
 	}
 }

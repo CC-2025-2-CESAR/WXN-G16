@@ -19,6 +19,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import br.com.wxnchatbot.backend.ferramenta.AssuntoDosDados;
 import br.com.wxnchatbot.backend.ferramenta.PedidoDeDados;
 import br.com.wxnchatbot.backend.relatorio.FormatoDaResposta;
+import br.com.wxnchatbot.backend.relatorio.TipoDeGrafico;
 
 class ExtratorDePedidoDeDadosTest {
 
@@ -114,5 +115,53 @@ class ExtratorDePedidoDeDadosTest {
 
 		assertEquals(List.of(YearMonth.of(2026, 11)), pedido.mesesEspecificos());
 		assertEquals(0, ExtratorDePedidoDeDados.meses(Texto.normalizar("só o último mês")));
+	}
+
+	// O desenho do gráfico
+
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', value = {
+			"mostra em pizza|PIZZA",
+			"faz um gráfico de pizza das vendas por região|PIZZA",
+			"pizza|PIZZA",
+			"e em rosca?|PIZZA",
+			"e em linha?|LINHA",
+			"quero o gráfico de linha|LINHA",
+			"muda pra linha, por favor|LINHA",
+			"me mostra a linha do tempo|LINHA",
+			"manda em barras|BARRAS",
+			"um gráfico de colunas|BARRAS",
+			"ranking dos produtos|RANKING",
+			"em barras horizontais|RANKING",
+			"ordena do maior para o menor|RANKING",
+			"troca a pizza por barras|BARRAS",
+			"quero em linha, em vez de em barras|LINHA",
+			"não em pizza, em linha|LINHA" })
+	void reconheceODesenhoPedido(String mensagem, TipoDeGrafico esperado) {
+		assertEquals(Optional.of(esperado), extrator.tipoDeGrafico(mensagem));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {
+			"quero as vendas por linha de produto",
+			"as vendas estão em linha com a meta?",
+			"o leitor de código de barras parou",
+			"quantas pizzas vendemos em novembro?",
+			"manda a planilha com os meses em colunas",
+			"não quero em pizza",
+			"me mostra as vendas" })
+	void naoConfundeOutrasPalavrasComODesenho(String mensagem) {
+		assertEquals(Optional.empty(), extrator.tipoDeGrafico(mensagem));
+	}
+
+	@Test
+	void desenhoPedidoEntraNoPedidoComOGraficoEServeDePista() {
+		PedidoDeDados pedido = extrator.extrair("vendas em pizza").orElseThrow();
+
+		assertEquals(AssuntoDosDados.VENDAS, pedido.assunto());
+		assertEquals(TipoDeGrafico.PIZZA, pedido.tipo());
+		assertTrue(pedido.formatos().contains(FormatoDaResposta.GRAFICO));
+		assertEquals(TipoDeGrafico.LINHA, extrator.lerSemPista("e em linha?").tipo());
+		assertEquals(null, extrator.lerSemPista("e de fevereiro?").tipo());
 	}
 }

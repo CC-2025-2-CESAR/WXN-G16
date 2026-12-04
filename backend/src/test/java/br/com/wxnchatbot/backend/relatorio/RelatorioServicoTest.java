@@ -1,6 +1,8 @@
 package br.com.wxnchatbot.backend.relatorio;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -11,6 +13,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -19,6 +22,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import br.com.wxnchatbot.backend.relatorio.ConteudoDoRelatorio.Ponto;
+import br.com.wxnchatbot.backend.relatorio.ConteudoDoRelatorio.Serie;
 import tools.jackson.databind.json.JsonMapper;
 
 class RelatorioServicoTest {
@@ -39,6 +44,21 @@ class RelatorioServicoTest {
 
 	private Relatorio publicar(Set<FormatoDaResposta> formatos) {
 		return servico.publicar(UUID.randomUUID(), new RelatorioPreparado("VENDAS", CONTEUDO, formatos));
+	}
+
+	@Test
+	void graficoNoDesenhoEscolhidoNoPainelSoQuandoEleServeAosDados() {
+		ConteudoDoRelatorio regioes = new ConteudoDoRelatorio("Vendas por região", null, "MOEDA", null, List.of(new Serie("Vendas",
+				List.of(new Ponto("c1", "Nordeste", 120_000), new Ponto("c2", "Sudeste", 150_000), new Ponto("c3", "Sul", 76_197)))),
+				List.of(), null);
+		Relatorio relatorio = servico.publicar(UUID.randomUUID(),
+				new RelatorioPreparado("VENDAS", regioes, Set.of(FormatoDaResposta.GRAFICO)));
+
+		byte[] automatico = servico.grafico(relatorio).orElseThrow();
+		assertArrayEquals(automatico, servico.grafico(relatorio, null).orElseThrow());
+		// Linha ligando regiões não serve: fica o desenho do relatório (ranking).
+		assertArrayEquals(automatico, servico.grafico(relatorio, TipoDeGrafico.LINHA).orElseThrow());
+		assertFalse(Arrays.equals(automatico, servico.grafico(relatorio, TipoDeGrafico.PIZZA).orElseThrow()));
 	}
 
 	@Test

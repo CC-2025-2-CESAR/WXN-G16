@@ -109,6 +109,15 @@ public class RelatorioServico {
 		return grafico.desenhar(conteudo(relatorio));
 	}
 
+	/** O gráfico em outro desenho (o painel da web troca); um tipo null ou que não serve a estes dados fica com o do relatório. */
+	public Optional<byte[]> grafico(Relatorio relatorio, TipoDeGrafico tipo) {
+		ConteudoDoRelatorio conteudo = conteudo(relatorio);
+		if (tipo != null && conteudo.temGrafico() && TipoDeGrafico.possiveis(conteudo).contains(tipo)) {
+			conteudo = conteudo.comTipo(tipo);
+		}
+		return grafico.desenhar(conteudo);
+	}
+
 	public byte[] planilha(Relatorio relatorio) {
 		return planilha.gerar(conteudo(relatorio));
 	}
