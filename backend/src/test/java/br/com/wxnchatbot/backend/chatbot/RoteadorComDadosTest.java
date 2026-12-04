@@ -2,6 +2,7 @@ package br.com.wxnchatbot.backend.chatbot;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -50,9 +51,13 @@ import br.com.wxnchatbot.backend.model.Conversa;
 import br.com.wxnchatbot.backend.model.Empresa;
 import br.com.wxnchatbot.backend.model.Mensagem;
 import br.com.wxnchatbot.backend.relatorio.ConteudoDoRelatorio;
+import br.com.wxnchatbot.backend.relatorio.ConteudoDoRelatorio.Ponto;
+import br.com.wxnchatbot.backend.relatorio.ConteudoDoRelatorio.Serie;
 import br.com.wxnchatbot.backend.relatorio.FormatoDaResposta;
 import br.com.wxnchatbot.backend.relatorio.Relatorio;
 import br.com.wxnchatbot.backend.relatorio.RelatorioPreparado;
+import br.com.wxnchatbot.backend.relatorio.RelatorioServico;
+import br.com.wxnchatbot.backend.relatorio.TipoDeGrafico;
 import br.com.wxnchatbot.backend.service.ClassificadorUrgencia;
 
 /** O roteador com as ferramentas novas: dados da empresa, lista de demandas, contexto do cliente e a base real (RAG). */
@@ -295,7 +300,7 @@ class RoteadorComDadosTest {
 		RelatorioPreparado preparado = new RelatorioPreparado("VENDAS",
 				new ConteudoDoRelatorio("Vendas por produto", null, "MOEDA", null, List.of(), List.of(), null),
 				Set.of(FormatoDaResposta.PAINEL));
-		when(gerador.gerar(eq(EMPRESA.getId()), any(), any())).thenReturn(Optional.of(
+		when(gerador.gerar(eq(EMPRESA.getId()), any(), any(), any())).thenReturn(Optional.of(
 				new GeradorDeRelatorioComLlm.RelatorioGerado("O ERP Gestão vendeu R$ 180.000,00.", preparado)));
 
 		DecisaoDoTurno decisao = turno("me mostra as vendas por produto",
@@ -309,7 +314,7 @@ class RoteadorComDadosTest {
 	void seAGeracaoFalharALilyUsaAConsultaDeSempre() {
 		GeradorDeRelatorioComLlm gerador = mock(GeradorDeRelatorioComLlm.class);
 		roteador.usarGeradorDeRelatorio(gerador);
-		when(gerador.gerar(any(), any(), any())).thenReturn(Optional.empty());
+		when(gerador.gerar(any(), any(), any(), any())).thenReturn(Optional.empty());
 		when(consultaDeDados.consultar(eq(EMPRESA.getId()), any())).thenReturn(new ResultadoConsultaDeDados.Indisponivel());
 
 		turno("me mostra as vendas", ResultadoIntencao.dados(new PedidoDeDados(AssuntoDosDados.VENDAS)));
@@ -322,7 +327,7 @@ class RoteadorComDadosTest {
 		GeradorDeRelatorioComLlm gerador = mock(GeradorDeRelatorioComLlm.class);
 		roteador.usarGeradorDeRelatorio(gerador);
 		lilyMandouORelatorioDeVendas();
-		when(gerador.gerar(any(), any(), any())).thenReturn(Optional.of(new GeradorDeRelatorioComLlm.PerguntaAoCliente(
+		when(gerador.gerar(any(), any(), any(), any())).thenReturn(Optional.of(new GeradorDeRelatorioComLlm.PerguntaAoCliente(
 				"De qual mês você quer ver por produto?")));
 
 		DecisaoDoTurno decisao = turno("e por produto?", ResultadoIntencao.certa(Intencao.DUVIDA));
@@ -337,5 +342,144 @@ class RoteadorComDadosTest {
 		turno("e novembro?", ResultadoIntencao.certa(Intencao.DUVIDA));
 
 		verify(consultaDeDados, never()).consultar(any(), any());
+	}
+
+	@Test
+	void aGeracaoNaHoraRecebeOsDadosDosRelatoriosJaMostrados() {
+		GeradorDeRelatorioComLlm gerador = mock(GeradorDeRelatorioComLlm.class);
+		roteador.usarGeradorDeRelatorio(gerador);
+		ConteudoDoRelatorio vendas = seisMesesDeVendas();
+		lilyMandou("VENDAS", vendas);
+		when(gerador.gerar(any(), any(), any(), any())).thenReturn(Optional.of(
+				new GeradorDeRelatorioComLlm.PerguntaAoCliente("De qual mês você quer ver por produto?")));
+
+		turno("e por produto?", ResultadoIntencao.certa(Intencao.DUVIDA));
+
+		verify(gerador).gerar(eq(EMPRESA.getId()), any(), any(), eq(List.of(vendas)));
+	}
+
+	// Outro desenho para o mesmo relatório ("mostra em pizza", "outro gráfico")
+
+	private final RelatorioServico relatorios = mock(RelatorioServico.class);
+
+	/** Junho a novembro de 2026, que a Lily mandou em barras (o desenho automático para seis meses). */
+	private static ConteudoDoRelatorio seisMesesDeVendas() {
+		List<Ponto> pontos = new ArrayList<>();
+		for (int mes = 6; mes <= 11; mes++) {
+			pontos.add(new Ponto(String.format("2026-%02d", mes), "m" + mes, 200_000 + mes * 10_000));
+		}
+		return new ConteudoDoRelatorio("Vendas faturadas no ERP", null, "MOEDA", null, List.of(new Serie("Vendas", pontos)),
+				List.of(), null);
+	}
+
+	private void lilyMandou(String assunto, ConteudoDoRelatorio conteudo) {
+		roteador.usarRelatorios(relatorios);
+		when(relatorios.graficoDisponivel()).thenReturn(true);
+		Mensagem daLily = conversa.adicionarMensagem(conversa.getChatbot(), "Aqui estão os dados.");
+		Relatorio relatorio = mock(Relatorio.class);
+		when(relatorio.getAssunto()).thenReturn(assunto);
+		when(relatorio.getTitulo()).thenReturn(conteudo.titulo());
+		when(relatorios.conteudo(relatorio)).thenReturn(conteudo);
+		daLily.anexarRelatorio(relatorio);
+		historico.add(new MensagemLlm(Papel.ASSISTENTE, "Aqui estão os dados."));
+	}
+
+	@Test
+	void emPizzaDepoisDoRelatorioMandaOsMesmosDadosNoDesenhoNovoSemClassificarNemConsultar() {
+		ConteudoDoRelatorio vendas = seisMesesDeVendas();
+		lilyMandou("VENDAS", vendas);
+
+		Responder resposta = assertInstanceOf(Responder.class,
+				turno("mostra em pizza, por favor", ResultadoIntencao.certa(Intencao.DUVIDA)));
+
+		assertEquals(new RelatorioPreparado("VENDAS", vendas.comTipo(TipoDeGrafico.PIZZA),
+				Set.of(FormatoDaResposta.GRAFICO, FormatoDaResposta.PAINEL)), resposta.relatorio());
+		assertEquals("Pronto! Aqui estão os mesmos dados em pizza. Também posso mandar em linha ou ranking. "
+				+ "Mandei o gráfico e o link do painel completo.", resposta.texto());
+		verify(classificador, never()).classificar(any());
+		verify(consultaDeDados, never()).consultar(any(), any());
+	}
+
+	@Test
+	void outroGraficoPassaParaOProximoDesenhoQueServe() {
+		lilyMandou("VENDAS", seisMesesDeVendas());
+
+		Responder resposta = assertInstanceOf(Responder.class, turno("manda outro gráfico", ResultadoIntencao.certa(Intencao.DUVIDA)));
+
+		assertEquals(TipoDeGrafico.LINHA, resposta.relatorio().conteudo().tipo());
+	}
+
+	@Test
+	void desenhoQueNaoServeAosDadosExplicaPorQueEOfereceOsQueServem() {
+		lilyMandou("DISPONIBILIDADE", new ConteudoDoRelatorio("Disponibilidade do sistema", null, "PERCENTUAL", 99.5,
+				List.of(new Serie("Disponibilidade", List.of(new Ponto("2026-09", "set/26", 99.91),
+						new Ponto("2026-10", "out/26", 99.31), new Ponto("2026-11", "nov/26", 99.97)))), List.of(), null));
+
+		Responder resposta = assertInstanceOf(Responder.class, turno("e em pizza?", ResultadoIntencao.certa(Intencao.DUVIDA)));
+
+		assertNull(resposta.relatorio());
+		assertEquals("Esse dado não fica bem em pizza: a pizza mostra as partes de um total, e estas porcentagens não somam "
+				+ "100%. Posso mandar em barras ou ranking, se preferir.", resposta.texto());
+	}
+
+	@Test
+	void pedirODesenhoQueJaEstaSoAvisaEOfereceOsOutros() {
+		lilyMandou("VENDAS", seisMesesDeVendas());
+
+		Responder resposta = assertInstanceOf(Responder.class, turno("em barras", ResultadoIntencao.certa(Intencao.DUVIDA)));
+
+		assertNull(resposta.relatorio());
+		assertEquals("Esse gráfico já está em barras. Também posso mandar em linha, pizza ou ranking.", resposta.texto());
+	}
+
+	@Test
+	void relatorioSemGraficoNaoTemDesenhoParaTrocar() {
+		lilyMandou("SERVICOS", new ConteudoDoRelatorio("Serviços contratados", null, null, null, List.of(), List.of(), null));
+
+		Responder resposta = assertInstanceOf(Responder.class, turno("mostra em pizza", ResultadoIntencao.certa(Intencao.DUVIDA)));
+
+		assertEquals(RoteadorDeIntencao.SEM_GRAFICO, resposta.texto());
+		assertNull(resposta.relatorio());
+	}
+
+	@Test
+	void desenhoComOutroPeriodoEhUmPedidoNovoQueLevaODesenho() {
+		lilyMandou("VENDAS", seisMesesDeVendas());
+		when(consultaDeDados.consultar(eq(EMPRESA.getId()), any())).thenReturn(new ResultadoConsultaDeDados.Indisponivel());
+
+		turno("mostra as vendas do último ano em linha",
+				ResultadoIntencao.dados(new PedidoDeDados(AssuntoDosDados.VENDAS, Set.of(), 12)));
+
+		PedidoDeDados pedido = pedidoConsultado();
+		assertEquals(TipoDeGrafico.LINHA, pedido.tipo());
+		assertEquals(12, pedido.meses());
+	}
+
+	@Test
+	void desenhoDeOutroAssuntoNaoTrocaORelatorioAnterior() {
+		lilyMandou("VENDAS", seisMesesDeVendas());
+		when(consultaDeDados.consultar(eq(EMPRESA.getId()), any())).thenReturn(new ResultadoConsultaDeDados.Indisponivel());
+
+		turno("mostra os chamados em pizza", dados(AssuntoDosDados.CHAMADOS));
+
+		PedidoDeDados pedido = pedidoConsultado();
+		assertEquals(AssuntoDosDados.CHAMADOS, pedido.assunto());
+		assertEquals(TipoDeGrafico.PIZZA, pedido.tipo());
+	}
+
+	@Test
+	void desenhoComDetalhamentoComAGeminiLigadaViraGeracaoNova() {
+		GeradorDeRelatorioComLlm gerador = mock(GeradorDeRelatorioComLlm.class);
+		roteador.usarGeradorDeRelatorio(gerador);
+		lilyMandou("VENDAS", seisMesesDeVendas());
+		when(gerador.gerar(any(), any(), any(), any())).thenReturn(Optional.of(
+				new GeradorDeRelatorioComLlm.PerguntaAoCliente("De qual mês você quer ver por região?")));
+
+		turno("faz em pizza por região", ResultadoIntencao.certa(Intencao.DUVIDA));
+
+		ArgumentCaptor<PedidoDeDados> pedido = ArgumentCaptor.forClass(PedidoDeDados.class);
+		verify(gerador).gerar(eq(EMPRESA.getId()), pedido.capture(), any(), any());
+		assertEquals(TipoDeGrafico.PIZZA, pedido.getValue().tipo());
+		assertEquals(AssuntoDosDados.VENDAS, pedido.getValue().assunto());
 	}
 }

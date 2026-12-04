@@ -31,6 +31,7 @@ import br.com.wxnchatbot.backend.integracao.wxn.ServicoNaoContratadoException;
 import br.com.wxnchatbot.backend.relatorio.ConteudoDoRelatorio;
 import br.com.wxnchatbot.backend.relatorio.FormatoDaResposta;
 import br.com.wxnchatbot.backend.relatorio.GraficoPng;
+import br.com.wxnchatbot.backend.relatorio.TipoDeGrafico;
 
 class ConsultaDeDadosFerramentaTest {
 
@@ -210,6 +211,32 @@ class ConsultaDeDadosFerramentaTest {
 		assertEquals("Em fevereiro de 2026, as vendas faturadas foram de R$ 270.000,00. Não tenho dados de março de 2027. "
 				+ "Mandei o gráfico e o link do painel completo.", encontrado.rascunho());
 		assertEquals(1, encontrado.relatorio().conteudo().series().get(0).pontos().size());
+	}
+
+	@Test
+	void desenhoPedidoQueServeVaiNoRelatorioSemAviso() {
+		when(portal.indicador(EMPRESA, "VENDAS", 6)).thenReturn(vendas());
+
+		ResultadoConsultaDeDados.Encontrado encontrado = assertInstanceOf(ResultadoConsultaDeDados.Encontrado.class,
+				ferramenta.consultar(EMPRESA, new PedidoDeDados(AssuntoDosDados.VENDAS).comTipo(TipoDeGrafico.PIZZA)));
+
+		assertEquals(TipoDeGrafico.PIZZA, encontrado.relatorio().conteudo().tipo());
+		assertFalse(encontrado.rascunho().contains("não fica bem"), encontrado.rascunho());
+	}
+
+	@Test
+	void desenhoPedidoQueNaoServeViraOAutomaticoEALilyAvisa() {
+		when(portal.indicador(EMPRESA, "DISPONIBILIDADE", 6)).thenReturn(new Indicador("DISPONIBILIDADE",
+				"Disponibilidade do sistema", "PERCENTUAL", 99.5, List.of(new Indicador.Serie("Disponibilidade", List.of(
+						new Indicador.Ponto("2026-09", 99.91), new Indicador.Ponto("2026-10", 99.31),
+						new Indicador.Ponto("2026-11", 99.97))))));
+
+		ResultadoConsultaDeDados.Encontrado encontrado = assertInstanceOf(ResultadoConsultaDeDados.Encontrado.class,
+				ferramenta.consultar(EMPRESA, new PedidoDeDados(AssuntoDosDados.DISPONIBILIDADE).comTipo(TipoDeGrafico.PIZZA)));
+
+		assertEquals(TipoDeGrafico.LINHA, encontrado.relatorio().conteudo().tipo());
+		assertTrue(encontrado.rascunho().endsWith("Esse dado não fica bem em pizza, então mandei em linha. "
+				+ "Mandei o gráfico e o link do painel completo."), encontrado.rascunho());
 	}
 
 	@Test

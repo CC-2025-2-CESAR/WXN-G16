@@ -30,6 +30,35 @@ class FormatoBrTest {
 	}
 
 	@Test
+	void negativosLevamOSinalAntesDoRealEQuantidadeSoTemCasasQuandoFazemFalta() {
+		assertEquals("-R$ 8,50", FormatoBr.moeda(-8.5));
+		assertEquals("R$ 0,00", FormatoBr.moeda(-0.001));
+		assertEquals("4,7", FormatoBr.quantidade(4.7));
+		assertEquals("1.290", FormatoBr.quantidade(1_290.4));
+		assertEquals("0,47 p.p.", FormatoBr.pontosPercentuais(0.47));
+		assertEquals("12", FormatoBr.valor(12, null));
+	}
+
+	@Test
+	void valorCurtoViraDeUnidadeContandoOArredondamento() {
+		assertEquals("R$ 1 mi", FormatoBr.curto(999_700, "MOEDA"));
+		assertEquals("10 mil", FormatoBr.curto(9_960, "QUANTIDADE"));
+		assertEquals("9,9 mil", FormatoBr.curto(9_940, "QUANTIDADE"));
+		assertEquals("-R$ 236 mil", FormatoBr.curto(-236_418, "MOEDA"));
+		assertEquals("R$ 8,50", FormatoBr.curto(8.5, "MOEDA"));
+		assertEquals("47,25", FormatoBr.curto(47.25, "QUANTIDADE"));
+	}
+
+	@Test
+	void moedaSemCentavosENumeroSemUnidadeParaRotulosApertados() {
+		assertEquals("R$ 8.611", FormatoBr.moedaSemCentavos(8_610.5));
+		assertEquals("-R$ 13", FormatoBr.moedaSemCentavos(-12.6));
+		assertEquals("R$ 0", FormatoBr.moedaSemCentavos(-0.4));
+		assertEquals("346", FormatoBr.numero(346.197, 0));
+		assertEquals("9,8", FormatoBr.numero(9.84, 1));
+	}
+
+	@Test
 	void mesesEPeriodos() {
 		assertEquals("jun/26", FormatoBr.mesCurto(YearMonth.of(2026, 6)));
 		assertEquals("março de 2026", FormatoBr.mesPorExtenso(YearMonth.of(2026, 3)));

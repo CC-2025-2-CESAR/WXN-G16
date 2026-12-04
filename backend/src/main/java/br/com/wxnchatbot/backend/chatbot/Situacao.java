@@ -23,6 +23,8 @@ public enum Situacao {
 	DADOS_ENCONTRADOS("A Lily buscou os dados da empresa do cliente e manda junto o que a mensagem-base cita (gráfico, planilha ou link do painel). Apresente os números da mensagem-base, de forma clara, e diga o que foi enviado.", true),
 	DADOS_SEM_SERVICO("A empresa do cliente não contratou o serviço que gera esse dado. Explique isso com gentileza e ofereça mostrar outro dado ou chamar a equipe comercial."),
 	DADOS_INDISPONIVEIS("O sistema da WXN não respondeu à busca dos dados. Avise que não conseguiu buscar agora e sugira tentar de novo em instantes."),
+	GRAFICO_TROCADO("O cliente pediu os mesmos dados num desenho de gráfico diferente, e a Lily mandou o gráfico novo. Diga isso em poucas palavras, como na mensagem-base, e cite as outras opções se ela citar.", true),
+	GRAFICO_NAO_TROCADO("O cliente pediu outro desenho para o gráfico, mas a Lily não trocou: o desenho pedido não serve para esses dados, o gráfico já está nele ou o relatório não tem gráfico. Explique o motivo como na mensagem-base e ofereça as opções que ela cita.", true),
 	DADOS_FORA_DO_PERIODO("Não há dados dos meses que o cliente pediu (estão no futuro ou antes do que o sistema guarda). Diga isso como na mensagem-base, com os meses que existem, e ofereça mostrar um deles.", true),
 	FORA_DE_ESCOPO("O assunto não é da WXN. Explique com gentileza o que a Lily faz (como na mensagem-base) e ofereça ajuda com isso."),
 	OFERECER_AJUDA_ANTES("O cliente pediu um atendente, mas ainda não contou o que precisa. Diga que a Lily resolve muita coisa na hora (como na mensagem-base), peça que conte o que aconteceu e avise que, se preferir mesmo falar com uma pessoa, é só pedir de novo."),

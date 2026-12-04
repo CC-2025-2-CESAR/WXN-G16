@@ -114,7 +114,12 @@ Service já atende isso: `https://wxn-g16-backend.azurewebsites.net/webhook/tele
 - Texto vai para a Lily, igual ao WhatsApp (consultar demandas, painéis e planilhas, abrir chamado, dúvida, atendente).
 - Quando a Lily manda um painel, o gráfico chega como **foto**, a planilha como **documento** e o link do painel como o
   botão **Abrir painel completo**. O Telegram só aceita botão com link `https`: na máquina (`http://localhost`), o link
-  vai no texto.
+  vai no texto. Se a foto ou a planilha não sair, a Lily avisa na conversa e aponta o painel, onde dá para ver e baixar.
+- A foto e a planilha vão em `multipart/form-data` montado com `LinkedMultiValueMap`, não com o `MultipartBodyBuilder` do
+  Spring: ele precisa da biblioteca reactive-streams, que o projeto não tem, e o envio morria com `NoClassDefFoundError`
+  (por isso a imagem não chegava no Telegram).
+- "Mostra em pizza" ou "outro gráfico" logo depois de um painel manda os mesmos dados em outro desenho (veja "O desenho
+  do gráfico" em [`chatbot-lily.md`](chatbot-lily.md)).
 - Foto, áudio, figurinha e arquivo recebem "por enquanto só entendo mensagens de texto".
 - Só conversa **de um a um** com o bot: grupos, supergrupos e canais são ignorados. Mensagens de outros bots também.
 - Respostas acima de 4096 caracteres (o limite do `sendMessage`) são divididas.

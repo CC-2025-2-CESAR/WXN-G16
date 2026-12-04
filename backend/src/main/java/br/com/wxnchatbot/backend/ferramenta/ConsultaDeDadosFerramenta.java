@@ -35,6 +35,7 @@ import br.com.wxnchatbot.backend.relatorio.FormatoBr;
 import br.com.wxnchatbot.backend.relatorio.FormatoDaResposta;
 import br.com.wxnchatbot.backend.relatorio.GraficoPng;
 import br.com.wxnchatbot.backend.relatorio.RelatorioPreparado;
+import br.com.wxnchatbot.backend.relatorio.TipoDeGrafico;
 
 /**
  * Busca na API da WXN os dados da empresa do cliente e monta o relatório que a Lily manda (gráfico, planilha, painel)
@@ -82,12 +83,19 @@ public class ConsultaDeDadosFerramenta {
 								pedido.mesesEspecificos())
 						: indicador(assunto, portal.indicador(empresaId, assunto.indicador(), pedido.meses()));
 			};
-			if (!montado.conteudo().temGrafico()) {
+			ConteudoDoRelatorio conteudo = montado.conteudo();
+			if (!conteudo.temGrafico()) {
 				formatos = formatos.stream().filter(f -> f != FormatoDaResposta.GRAFICO).collect(java.util.stream.Collectors.toSet());
 			}
-			String rascunho = montado.rascunho() + " " + fraseDosAnexos(formatos);
+			String aviso = "";
+			if (pedido.tipo() != null && conteudo.temGrafico()) {
+				TipoDeGrafico desenho = TipoDeGrafico.escolher(conteudo, pedido.tipo());
+				conteudo = conteudo.comTipo(desenho);
+				aviso = formatos.contains(FormatoDaResposta.GRAFICO) ? avisoDeDesenho(pedido.tipo(), desenho) : "";
+			}
+			String rascunho = montado.rascunho() + " " + aviso + " " + fraseDosAnexos(formatos);
 			return new ResultadoConsultaDeDados.Encontrado(
-					new RelatorioPreparado(assunto.name(), montado.conteudo(), formatos), rascunho.strip());
+					new RelatorioPreparado(assunto.name(), conteudo, formatos), rascunho.strip().replaceAll(" {2,}", " "));
 		} catch (ServicoNaoContratadoException e) {
 			return new ResultadoConsultaDeDados.SemServico(assunto);
 		} catch (PortalIndisponivelException e) {
@@ -99,8 +107,17 @@ public class ConsultaDeDadosFerramenta {
 	private record Montado(ConteudoDoRelatorio conteudo, String rascunho) {
 	}
 
+	/**
+	 * Quando o desenho que o cliente pediu não serve a estes dados: "Esse dado não fica bem em pizza, então mandei em
+	 * linha." Vazio quando vale o que ele pediu.
+	 */
+	public static String avisoDeDesenho(TipoDeGrafico pedido, TipoDeGrafico usado) {
+		return pedido == null || pedido == usado ? ""
+				: "Esse dado não fica bem " + pedido.naFrase() + ", então mandei " + usado.naFrase() + ".";
+	}
+
 	/** "Mandei o gráfico, a planilha e o link do painel completo." */
-	static String fraseDosAnexos(Set<FormatoDaResposta> formatos) {
+	public static String fraseDosAnexos(Set<FormatoDaResposta> formatos) {
 		List<String> partes = new ArrayList<>();
 		if (formatos.contains(FormatoDaResposta.GRAFICO)) {
 			partes.add("o gráfico");

@@ -1,18 +1,14 @@
 package br.com.wxnchatbot.backend.relatorio;
 
 import java.awt.AWTError;
-import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Font;
-import java.awt.FontMetrics;
 import java.awt.Graphics2D;
-import java.awt.RenderingHints;
-import java.awt.geom.Line2D;
-import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -22,12 +18,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import br.com.wxnchatbot.backend.relatorio.ConteudoDoRelatorio.Destaque;
 import br.com.wxnchatbot.backend.relatorio.ConteudoDoRelatorio.Ponto;
 import br.com.wxnchatbot.backend.relatorio.ConteudoDoRelatorio.Serie;
 
 /**
- * Desenha o gráfico de barras do relatório em PNG (1200 x 675, bom para o Telegram e o WhatsApp), com as cores da WXN.
- * O mês mais recente vem destacado; a meta, quando há, é uma linha tracejada.
+ * Desenha a imagem do relatório (PNG de 1080 x 1080, bom para ler no chat do celular) com as cores da WXN. O desenho muda
+ * com o {@link TipoDeGrafico}: linha, barras, ranking, pizza, comparação ou um número só.
  *
  * <p>O desenho usa o Java2D do próprio JDK. Se o servidor não deixar desenhar (o Azure restringe a parte gráfica do
  * Windows, por exemplo), {@link #desenhar} devolve vazio e a Lily manda só o link do painel, que também tem o gráfico.
@@ -37,23 +34,13 @@ public class GraficoPng {
 
 	private static final Logger log = LoggerFactory.getLogger(GraficoPng.class);
 
-	static final int LARGURA = 1200;
-	static final int ALTURA = 675;
+	static final int LARGURA = Folha.LADO;
+	static final int ALTURA = Folha.LADO;
 
-	private static final Color FUNDO = Color.WHITE;
-	private static final Color TEXTO = new Color(0x14, 0x23, 0x37);
-	private static final Color SUAVE = new Color(0x5b, 0x6b, 0x7d);
-	private static final Color GRADE = new Color(0xe8, 0xee, 0xf5);
-	private static final Color AZUL = new Color(0x00, 0x49, 0xff);
-	private static final Color AZUL_CLARO = new Color(0xa8, 0xc0, 0xff);
-	private static final Color SEGUNDA = new Color(0x1f, 0xc1, 0x9a);
-	private static final Color SEGUNDA_CLARA = new Color(0xa6, 0xe8, 0xd5);
-	private static final Color META = new Color(0xe5, 0x48, 0x4d);
-
-	private static final int ESQUERDA = 110;
-	private static final int DIREITA = 48;
-	private static final int TOPO = 168;
-	private static final int BASE = 96;
+	private static final String RODAPE = "Dados de exemplo · Lily, assistente virtual da WXN Tecnologia";
+	private static final double FIM_DO_DESENHO = Folha.LADO - 92;
+	/** Quantos números em destaque cabem lado a lado com letra que se lê no celular. */
+	private static final int DESTAQUES = 3;
 
 	private volatile Boolean disponivel;
 	private volatile BufferedImage simbolo;
@@ -64,7 +51,7 @@ public class GraficoPng {
 		if (resultado == null) {
 			ConteudoDoRelatorio teste = new ConteudoDoRelatorio("Teste", null, "QUANTIDADE", null,
 					List.of(new Serie("Teste", List.of(new Ponto("2026-01", "jan/26", 1)))), null, null);
-			resultado = tentar(teste).isPresent();
+			resultado = tentar(teste, TipoDeGrafico.NUMERO).isPresent();
 			disponivel = resultado;
 		}
 		return resultado;
@@ -75,35 +62,43 @@ public class GraficoPng {
 		if (!conteudo.temGrafico() || Boolean.FALSE.equals(disponivel)) {
 			return Optional.empty();
 		}
-		return tentar(conteudo);
+		TipoDeGrafico tipo = conteudo.tipoDoGrafico();
+		Optional<byte[]> png = tentar(conteudo, tipo);
+		// Um desenho que tropeça num dado esquisito não deixa o cliente sem imagem: barras servem a quase tudo.
+		return png.isEmpty() && tipo != TipoDeGrafico.BARRAS ? tentar(conteudo, TipoDeGrafico.BARRAS) : png;
 	}
 
-	private Optional<byte[]> tentar(ConteudoDoRelatorio conteudo) {
+	private Optional<byte[]> tentar(ConteudoDoRelatorio conteudo, TipoDeGrafico tipo) {
 		try {
-			return Optional.of(png(conteudo));
-		} catch (RuntimeException | LinkageError | AWTError | IOException e) {
-			// Error de propósito (LinkageError, AWTError): é como a falta de suporte gráfico costuma aparecer.
-			log.warn("Não foi possível desenhar o gráfico do relatório: {}", e.toString());
+			return Optional.of(png(conteudo, tipo));
+		} catch (LinkageError | AWTError e) {
+			// Error de propósito: é como a falta de suporte gráfico do servidor costuma aparecer. Não adianta insistir.
+			log.warn("Este servidor não consegue desenhar gráficos: {}", e.toString());
 			disponivel = false;
+			return Optional.empty();
+		} catch (RuntimeException | IOException e) {
+			log.warn("Não foi possível desenhar o gráfico do relatório em {}: {}", tipo, e.toString());
 			return Optional.empty();
 		}
 	}
 
-	private byte[] png(ConteudoDoRelatorio conteudo) throws IOException {
+	private byte[] png(ConteudoDoRelatorio conteudo, TipoDeGrafico tipo) throws IOException {
 		BufferedImage imagem = new BufferedImage(LARGURA, ALTURA, BufferedImage.TYPE_INT_RGB);
 		Graphics2D g = imagem.createGraphics();
 		try {
-			g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-			g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-			g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
-			g.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON);
-			g.setColor(FUNDO);
-			g.fillRect(0, 0, LARGURA, ALTURA);
-			cabecalho(g, conteudo);
-			barras(g, conteudo);
-			g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 17));
-			g.setColor(SUAVE);
-			g.drawString("Dados de exemplo · Lily, assistente virtual da WXN Tecnologia", 48, ALTURA - 28);
+			Folha folha = new Folha(g);
+			if (tipo == TipoDeGrafico.NUMERO) {
+				DesenhoDeNumero.desenhar(folha, conteudo);
+				marca(folha, true);
+				rodape(folha, Folha.transparente(Color.WHITE, 190));
+			} else {
+				g.setColor(Folha.FUNDO);
+				g.fillRect(0, 0, LARGURA, ALTURA);
+				double topo = cabecalho(folha, conteudo);
+				desenho(folha, conteudo, tipo, topo);
+				marca(folha, false);
+				rodape(folha, Folha.SUAVE);
+			}
 		} finally {
 			g.dispose();
 		}
@@ -112,175 +107,93 @@ public class GraficoPng {
 		return saida.toByteArray();
 	}
 
-	private void cabecalho(Graphics2D g, ConteudoDoRelatorio conteudo) {
-		g.setColor(TEXTO);
-		g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 36));
-		g.drawString(conteudo.titulo(), 48, 70);
+	private static void desenho(Folha folha, ConteudoDoRelatorio conteudo, TipoDeGrafico tipo, double topo) {
+		switch (tipo) {
+			case LINHA -> DesenhoDeLinha.desenhar(folha, conteudo, destaques(folha, conteudo, topo), FIM_DO_DESENHO);
+			case RANKING -> DesenhoDeRanking.desenhar(folha, conteudo, topo, FIM_DO_DESENHO);
+			case PIZZA -> DesenhoDePizza.desenhar(folha, conteudo, topo, FIM_DO_DESENHO);
+			case COMPARACAO -> DesenhoDeComparacao.desenhar(folha, conteudo, topo, FIM_DO_DESENHO);
+			default -> DesenhoDeBarras.desenhar(folha, conteudo, destaques(folha, conteudo, topo), FIM_DO_DESENHO);
+		}
+	}
+
+	/** O título (até duas linhas) e o período; devolve onde o desenho pode começar. */
+	private static double cabecalho(Folha folha, ConteudoDoRelatorio conteudo) {
+		double larguraDoTitulo = Folha.DIREITA - Folha.MARGEM - 110;
+		Font titulo = folha.queCaibaEm(2, conteudo.titulo(), Folha.forte(50), 36, larguraDoTitulo);
+		double y = 104;
+		for (String linha : folha.quebrar(conteudo.titulo(), titulo, larguraDoTitulo, 2)) {
+			folha.texto(linha, titulo, Folha.TEXTO, Folha.MARGEM, y);
+			y += titulo.getSize() + 8;
+		}
 		if (conteudo.subtitulo() != null) {
-			g.setColor(SUAVE);
-			g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 22));
-			g.drawString(conteudo.subtitulo(), 48, 106);
+			Font subtitulo = Folha.normal(32);
+			folha.texto(folha.cortar(conteudo.subtitulo(), subtitulo, larguraDoTitulo), subtitulo, Folha.SUAVE, Folha.MARGEM, y - 8);
+			y += 42;
 		}
-		BufferedImage marca = simbolo();
-		if (marca != null) {
-			g.drawImage(marca, LARGURA - 48 - 56, 34, 56, 56, null);
-		}
-	}
-
-	private void barras(Graphics2D g, ConteudoDoRelatorio conteudo) {
-		List<Serie> series = conteudo.series();
-		Serie principal = series.get(0);
-		// Uma segunda série comparável (abertos x resolvidos) vira barras lado a lado; uma bem menor (falhas, rejeições)
-		// iria sumir na mesma escala, então aparece escrita embaixo de cada mês.
-		Serie segunda = series.size() > 1 ? series.get(1) : null;
-		boolean lado = segunda != null && maximo(segunda) >= 0.2 * maximo(principal);
-		String unidade = conteudo.unidade();
-
-		double maximo = maximo(principal);
-		if (lado) {
-			maximo = Math.max(maximo, maximo(segunda));
-		}
-		if (conteudo.meta() != null) {
-			maximo = Math.max(maximo, conteudo.meta());
-		}
-		double minimo = 0;
-		double teto;
-		if ("PERCENTUAL".equals(unidade) && maximo <= 100) {
-			// Disponibilidade varia entre 98 e 100: começar do zero deixaria todas as barras iguais. O eixo vai até 100,
-			// em 4 passos redondos que caibam o menor valor (e a meta) com uma folga.
-			double menor = principal.pontos().stream().mapToDouble(Ponto::valor).min().orElse(0);
-			if (conteudo.meta() != null) {
-				menor = Math.min(menor, conteudo.meta());
-			}
-			double passo = 25;
-			for (double candidato : new double[] { 0.25, 0.5, 1, 2.5, 5, 10, 25 }) {
-				if (100 - 4 * candidato <= menor - 0.2) {
-					passo = candidato;
-					break;
-				}
-			}
-			minimo = 100 - 4 * passo;
-			teto = 100;
-		} else {
-			teto = redondo(maximo, minimo);
-		}
-
-		int x0 = ESQUERDA;
-		int x1 = LARGURA - DIREITA;
-		int yBase = ALTURA - BASE;
-		int yTopo = TOPO;
-		int altura = yBase - yTopo;
-
-		// Grade e eixo
-		g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 17));
-		FontMetrics medidas = g.getFontMetrics();
-		for (int i = 0; i <= 4; i++) {
-			double valor = minimo + (teto - minimo) * i / 4;
-			int y = yBase - (int) Math.round(altura * (valor - minimo) / (teto - minimo));
-			g.setColor(GRADE);
-			g.setStroke(new BasicStroke(1.5f));
-			g.draw(new Line2D.Double(x0, y, x1, y));
-			String rotulo = FormatoBr.curto(valor, unidade);
-			g.setColor(SUAVE);
-			g.drawString(rotulo, x0 - 14 - medidas.stringWidth(rotulo), y + 6);
-		}
-
-		List<Ponto> pontos = principal.pontos();
-		int quantidade = pontos.size();
-		double faixa = (double) (x1 - x0) / quantidade;
-		double larguraDaBarra = Math.min(lado ? 46 : 84, faixa * (lado ? 0.36 : 0.56));
-		for (int i = 0; i < quantidade; i++) {
-			boolean ultimo = i == quantidade - 1;
-			double centro = x0 + faixa * i + faixa / 2;
-			Ponto ponto = pontos.get(i);
-			if (lado) {
-				Ponto outro = segunda.pontos().get(i);
-				barra(g, centro - larguraDaBarra / 2 - 3, larguraDaBarra, ponto.valor(), minimo, teto, yBase, altura,
-						ultimo ? AZUL : AZUL_CLARO, unidade, ultimo);
-				barra(g, centro + larguraDaBarra / 2 + 3, larguraDaBarra, outro.valor(), minimo, teto, yBase, altura,
-						ultimo ? SEGUNDA : SEGUNDA_CLARA, unidade, ultimo);
-			} else {
-				barra(g, centro, larguraDaBarra, ponto.valor(), minimo, teto, yBase, altura, ultimo ? AZUL : AZUL_CLARO,
-						unidade, true);
-			}
-			g.setFont(new Font(Font.SANS_SERIF, ultimo ? Font.BOLD : Font.PLAIN, 18));
-			g.setColor(ultimo ? TEXTO : SUAVE);
-			FontMetrics m = g.getFontMetrics();
-			g.drawString(ponto.rotulo(), (float) (centro - m.stringWidth(ponto.rotulo()) / 2.0), yBase + 30);
-			if (segunda != null && !lado) {
-				String extra = FormatoBr.curto(segunda.pontos().get(i).valor(), "QUANTIDADE") + " " + segunda.nome().toLowerCase();
-				g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 14));
-				g.setColor(META);
-				FontMetrics me = g.getFontMetrics();
-				g.drawString(extra, (float) (centro - me.stringWidth(extra) / 2.0), yBase + 52);
-			}
-		}
-
-		if (conteudo.meta() != null) {
-			int y = yBase - (int) Math.round(altura * (conteudo.meta() - minimo) / (teto - minimo));
-			g.setColor(META);
-			g.setStroke(new BasicStroke(2.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1, new float[] { 10, 8 }, 0));
-			g.draw(new Line2D.Double(x0, y, x1, y));
-			g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 17));
-			String rotulo = "Meta " + FormatoBr.valor(conteudo.meta(), unidade);
-			g.drawString(rotulo, x1 - g.getFontMetrics().stringWidth(rotulo), y - 10);
-		}
-
-		if (lado) {
-			legenda(g, List.of(principal.nome(), segunda.nome()), List.of(AZUL, SEGUNDA));
-		}
-	}
-
-	private static void barra(Graphics2D g, double centro, double largura, double valor, double minimo, double teto, int yBase,
-			int altura, Color cor, String unidade, boolean comValor) {
-		double proporcao = Math.max(0, (valor - minimo) / (teto - minimo));
-		double h = Math.max(3, altura * proporcao);
-		double x = centro - largura / 2;
-		double y = yBase - h;
-		g.setColor(cor);
-		g.fill(new RoundRectangle2D.Double(x, y, largura, h + 10, 14, 14));
-		g.setColor(FUNDO);
-		g.fillRect((int) Math.floor(x) - 1, yBase, (int) Math.ceil(largura) + 2, 12);
-		if (comValor) {
-			g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 17));
-			g.setColor(TEXTO);
-			String texto = FormatoBr.curto(valor, unidade);
-			FontMetrics m = g.getFontMetrics();
-			g.drawString(texto, (float) (centro - m.stringWidth(texto) / 2.0), (float) (y - 10));
-		}
-	}
-
-	private static void legenda(Graphics2D g, List<String> nomes, List<Color> cores) {
-		g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 18));
-		FontMetrics m = g.getFontMetrics();
-		int x = 48;
-		int y = 138;
-		for (int i = 0; i < nomes.size(); i++) {
-			g.setColor(cores.get(i));
-			g.fill(new RoundRectangle2D.Double(x, y - 13, 16, 16, 6, 6));
-			g.setColor(TEXTO);
-			g.drawString(nomes.get(i), x + 24, y);
-			x += 24 + m.stringWidth(nomes.get(i)) + 32;
-		}
-	}
-
-	private static double maximo(Serie serie) {
-		return serie.pontos().stream().mapToDouble(Ponto::valor).max().orElse(0);
+		return y;
 	}
 
 	/**
-	 * Um teto "redondo" para o eixo, com uma folga para o rótulo da barra. Os passos dividem bem em 4 linhas de grade
-	 * (300 mil vira 75, 150, 225 e 300 mil).
+	 * Os números em destaque, em cartões acima do gráfico; devolve onde o gráfico começa. Ficam de fora quando só repetem
+	 * as barras ("Novembro de 2026", "Outubro de 2026"), que já têm o valor escrito.
 	 */
-	static double redondo(double maximo, double minimo) {
-		double alcance = Math.max(maximo - minimo, 1e-9) * 1.08;
-		double potencia = Math.pow(10, Math.floor(Math.log10(alcance)));
-		for (double passo : new double[] { 1, 1.2, 1.6, 2, 2.4, 3, 4, 5, 6, 8, 10 }) {
-			if (passo * potencia >= alcance) {
-				return minimo + passo * potencia;
+	private static double destaques(Folha folha, ConteudoDoRelatorio conteudo, double topo) {
+		List<Destaque> todos = conteudo.destaques();
+		if (todos.isEmpty() || repetemOsPontos(conteudo)) {
+			return topo + 16;
+		}
+		List<Destaque> escolhidos = new ArrayList<>(todos);
+		if (escolhidos.size() > DESTAQUES) {
+			// Com quatro, sai o segundo (a média): o total, o melhor e o último mês contam mais da história.
+			escolhidos.remove(1);
+		}
+		escolhidos = escolhidos.subList(0, Math.min(DESTAQUES, escolhidos.size()));
+		double espaco = 18;
+		double largura = (Folha.DIREITA - Folha.MARGEM - espaco * (escolhidos.size() - 1)) / escolhidos.size();
+		double interno = largura - 44;
+		Font rotulo = folha.queCaiba(escolhidos.stream().map(Destaque::rotulo).toList(), Folha.normal(25), 20, interno);
+		Font valor = folha.queCaiba(escolhidos.stream().map(Destaque::valor).toList(), Folha.forte(40), 24, interno);
+		Font detalhe = Folha.normal(23);
+		// O período já está no subtítulo: repetir no cartão só ocuparia duas linhas.
+		List<List<String>> detalhes = escolhidos.stream()
+				.map(d -> d.detalhe() == null || d.detalhe().equalsIgnoreCase(conteudo.subtitulo()) ? List.<String>of()
+						: folha.quebrar(d.detalhe(), detalhe, interno, 2)).toList();
+		double altura = 116 + detalhes.stream().mapToInt(List::size).max().orElse(0) * 28;
+		for (int i = 0; i < escolhidos.size(); i++) {
+			double x = Folha.MARGEM + i * (largura + espaco);
+			folha.cartao(x, topo, largura, altura, 24, Folha.CARTAO);
+			folha.texto(folha.cortar(escolhidos.get(i).rotulo(), rotulo, interno), rotulo, Folha.SUAVE, x + 22, topo + 42);
+			folha.texto(escolhidos.get(i).valor(), valor, Folha.TEXTO, x + 22, topo + 90);
+			for (int linha = 0; linha < detalhes.get(i).size(); linha++) {
+				folha.texto(detalhes.get(i).get(linha), detalhe, Folha.SUAVE, x + 22, topo + 124 + linha * 28);
 			}
 		}
-		return minimo + 10 * potencia;
+		return topo + altura + 34;
+	}
+
+	private static boolean repetemOsPontos(ConteudoDoRelatorio conteudo) {
+		List<Ponto> pontos = conteudo.series().get(0).pontos();
+		String primeiro = DesenhoDeComparacao.nome(pontos.get(0));
+		return conteudo.destaques().stream().anyMatch(d -> d.rotulo().equalsIgnoreCase(primeiro));
+	}
+
+	private static void rodape(Folha folha, Color cor) {
+		folha.texto(RODAPE, Folha.normal(23), cor, Folha.MARGEM, Folha.LADO - 38);
+	}
+
+	/** O símbolo da WXN, no canto de cima; no cartão azul ele vai sobre um fundo branco. */
+	private void marca(Folha folha, boolean sobreAzul) {
+		BufferedImage imagem = simbolo();
+		if (imagem == null) {
+			return;
+		}
+		if (sobreAzul) {
+			folha.cartao(Folha.MARGEM, 64, 96, 96, 24, Color.WHITE);
+			folha.g.drawImage(imagem, Folha.MARGEM + 14, 78, 68, 68, null);
+		} else {
+			folha.g.drawImage(imagem, Folha.DIREITA - 76, 52, 76, 76, null);
+		}
 	}
 
 	private BufferedImage simbolo() {
